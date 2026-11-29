@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
 import { EventEmitter } from 'node:events'
+import { SigningKeyPair } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
 import { EdgeComposition, EdgeShutdown } from '../edge-composition.js'
 
 class CompositionFixture
@@ -60,6 +61,27 @@ describe('EdgeComposition', () =>
         assert.equal(EdgeComposition.Compose(CompositionFixture.Env({ PRAGMATIC_EDGE_RELAY_PORT: '7443' })).Relay?.Bind, '0.0.0.0')
         assert.throws(() => EdgeComposition.Compose(CompositionFixture.Env({ PRAGMATIC_EDGE_RELAY_PORT: '70000' })), /PRAGMATIC_EDGE_RELAY_PORT/)
         assert.throws(() => EdgeComposition.Compose(CompositionFixture.Env({ PRAGMATIC_EDGE_RELAY_PORT: '7443', PRAGMATIC_EDGE_RELAY_BIND: 'not-an-ip' })), /PRAGMATIC_EDGE_RELAY_BIND/)
+    })
+
+    it('the image proxy is composed only when its port is set, reading the trust root public key and refusing a bad setting', () =>
+    {
+        const key = SigningKeyPair.Generate().PublicKey
+        const raw = join(CompositionFixture.Root, 'trust-root.pub')
+        const pem = join(CompositionFixture.Root, 'trust-root.pem')
+        const junk = join(CompositionFixture.Root, 'trust-root.junk')
+        writeFileSync(raw, key.ToJson() + '\n')
+        writeFileSync(pem, key.ToPem())
+        writeFileSync(junk, 'not a key')
+        assert.equal(EdgeComposition.Compose(CompositionFixture.Env()).Registry, undefined)
+        const edge = EdgeComposition.Compose(CompositionFixture.Env({ PRAGMATIC_EDGE_REGISTRY_PORT: '7110', PRAGMATIC_EDGE_REGISTRY_BIND: '127.0.0.1', PRAGMATIC_EDGE_TRUST_ROOT_FILE: raw }))
+        assert.deepEqual([edge.Registry?.Port, edge.Registry?.Bind], [7110, '127.0.0.1'])
+        assert.equal(EdgeComposition.Compose(CompositionFixture.Env({ PRAGMATIC_EDGE_REGISTRY_PORT: '7110', PRAGMATIC_EDGE_TRUST_ROOT_FILE: pem })).Registry?.Bind, '0.0.0.0')
+        assert.throws(() => EdgeComposition.Compose(CompositionFixture.Env({ PRAGMATIC_EDGE_REGISTRY_PORT: '0', PRAGMATIC_EDGE_TRUST_ROOT_FILE: raw })), /PRAGMATIC_EDGE_REGISTRY_PORT/)
+        assert.throws(() => EdgeComposition.Compose(CompositionFixture.Env({ PRAGMATIC_EDGE_REGISTRY_PORT: '7110', PRAGMATIC_EDGE_REGISTRY_BIND: 'nope', PRAGMATIC_EDGE_TRUST_ROOT_FILE: raw })), /PRAGMATIC_EDGE_REGISTRY_BIND/)
+        assert.throws(() => EdgeComposition.Compose(CompositionFixture.Env({ PRAGMATIC_EDGE_REGISTRY_PORT: '7110' })), /PRAGMATIC_EDGE_TRUST_ROOT_FILE/)
+        assert.throws(() => EdgeComposition.Compose(CompositionFixture.Env({ PRAGMATIC_EDGE_REGISTRY_PORT: '7110', PRAGMATIC_EDGE_TRUST_ROOT_FILE: join(CompositionFixture.Root, 'missing') })), /PRAGMATIC_EDGE_TRUST_ROOT_FILE/)
+        assert.throws(() => EdgeComposition.Compose(CompositionFixture.Env({ PRAGMATIC_EDGE_REGISTRY_PORT: '7110', PRAGMATIC_EDGE_TRUST_ROOT_FILE: junk })), /PRAGMATIC_EDGE_TRUST_ROOT_FILE/)
+        assert.throws(() => EdgeComposition.Compose(CompositionFixture.Env({ PRAGMATIC_EDGE_REGISTRY_PORT: '7110', PRAGMATIC_EDGE_TRUST_ROOT_FILE: raw, PRAGMATIC_EDGE_REGISTRY_UPSTREAM: 'ftp://x' })), /PRAGMATIC_EDGE_REGISTRY_UPSTREAM/)
     })
 
     it('starts with no data root: a data-root setting under a read-only directory is never touched', async () =>

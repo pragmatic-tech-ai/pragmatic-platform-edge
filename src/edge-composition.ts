@@ -1,4 +1,6 @@
+import { readFileSync } from 'node:fs'
 import { isIP } from 'node:net'
+import { SigningPublicKey, SystemProtocolClock } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
 import { EdgeHost } from './edge-host.js'
 import { InternalApiClient, InternalApiLink } from '@pragmatic-tech-ai/pragmatic-platform-link'
 import { RemoteAgentChannelBackend } from './remote-agent-channel-backend.js'
@@ -11,6 +13,8 @@ import { CustomerApiFront } from './customer-api-front.js'
 import { CustomerApiRateLimit } from './customer-api-rate-limit.js'
 import { CustomerApiWire } from './customer-api-wire.js'
 import { EdgeRelay } from './relay/edge-relay.js'
+import { RegistryListener } from './registry/registry-listener.js'
+import { RegistryProxy } from './registry/registry-proxy.js'
 
 /** The composed keyless edge: its listener and where to bind it. */
 export interface ComposedEdge
@@ -23,6 +27,16 @@ export interface ComposedEdge
     CustomerApi: boolean
     /** The SNI relay's listener and where to bind it (PRAGMATIC_EDGE_RELAY_PORT is set); its tunnel endpoint is on `Host`. */
     Relay: ComposedRelay | undefined
+    /** The image proxy's listener and where to bind it (PRAGMATIC_EDGE_REGISTRY_PORT is set). */
+    Registry: ComposedRegistry | undefined
+}
+
+/** The image proxy part of the composed edge. */
+export interface ComposedRegistry
+{
+    Listener: RegistryListener
+    Port: number
+    Bind: string
 }
 
 /** The relay part of the composed edge. */
@@ -45,6 +59,13 @@ export class EdgeComposition
     private static readonly CustomerApiSecretEnvVar = 'PRAGMATIC_EDGE_CUSTOMER_API_SECRET_FILE'
     private static readonly RelayPortEnvVar = 'PRAGMATIC_EDGE_RELAY_PORT'
     private static readonly RelayBindEnvVar = 'PRAGMATIC_EDGE_RELAY_BIND'
+    private static readonly RegistryPortEnvVar = 'PRAGMATIC_EDGE_REGISTRY_PORT'
+    private static readonly RegistryBindEnvVar = 'PRAGMATIC_EDGE_REGISTRY_BIND'
+    private static readonly RegistryUpstreamEnvVar = 'PRAGMATIC_EDGE_REGISTRY_UPSTREAM'
+    private static readonly TrustRootEnvVar = 'PRAGMATIC_EDGE_TRUST_ROOT_FILE'
+    private static readonly DefaultUpstream = 'https://ghcr.io'
+    private static readonly PemMarker = '-----BEGIN'
+    private static readonly Utf8 = 'utf8'
     private static readonly TrustedProxyEnvVar = 'PRAGMATIC_EDGE_TRUSTED_PROXY'
     private static readonly DefaultBind = '0.0.0.0'
     private static readonly MaxPort = 65535
@@ -53,6 +74,11 @@ export class EdgeComposition
     private static readonly BadPort = 'PRAGMATIC_AGENT_CHANNEL_PORT must be a port 1-65535 for the edge'
     private static readonly BadRelayPort = 'PRAGMATIC_EDGE_RELAY_PORT must be a port 1-65535'
     private static readonly BadRelayBind = 'PRAGMATIC_EDGE_RELAY_BIND must be an IP address'
+    private static readonly BadRegistryPort = 'PRAGMATIC_EDGE_REGISTRY_PORT must be a port 1-65535'
+    private static readonly BadRegistryBind = 'PRAGMATIC_EDGE_REGISTRY_BIND must be an IP address'
+    private static readonly BadRegistryUpstream = 'PRAGMATIC_EDGE_REGISTRY_UPSTREAM must be the http(s) URL of the upstream registry'
+    private static readonly MissingTrustRoot = 'PRAGMATIC_EDGE_TRUST_ROOT_FILE is required for the image proxy'
+    private static readonly BadTrustRoot = 'PRAGMATIC_EDGE_TRUST_ROOT_FILE must name a file holding the trust root public key (an Ed25519 key, raw base64url or an SPKI PEM)'
     private static readonly BadBind = 'PRAGMATIC_AGENT_CHANNEL_BIND must be an IP address'
     private static readonly BadAdminUrl = 'PRAGMATIC_EDGE_ADMIN_URL must be the http(s) URL of admin\'s internal API'
     private static readonly MissingSecret = 'PRAGMATIC_INTERNAL_API_SECRET_FILE is required for the edge'
@@ -83,8 +109,9 @@ export class EdgeComposition
             ? undefined
             : new CustomerApiFront(new CustomerApiConsoleClient(adminUrl, CustomerApiWire.Credential(customerSecretFile, E.CustomerApiSecretEnvVar)), new CustomerApiRateLimit())
         const relay = E.RelayOf(env, client)
+        const registry = E.RegistryOf(env, client)
         const host = new EdgeHost(new RemoteAgentChannelBackend(client), new RemoteDesktopDiscoveryBackend(client), trustedProxy, customer, {}, new AgentExchangeFront(client), new HiveIssuerFront(new InternalApiGetClient(adminUrl, InternalApiLink.Credential(secretFile))), relay?.Relay)
-        return { Host: host, Port: port, Bind: bind, TrustedProxy: trustedProxy, CustomerApi: customer !== undefined, Relay: relay }
+        return { Host: host, Port: port, Bind: bind, TrustedProxy: trustedProxy, CustomerApi: customer !== undefined, Relay: relay, Registry: registry }
     }
 
     /** The SNI relay, when its port is set: the tunnel endpoint asks admin to admit each agent's hello. */
@@ -107,6 +134,69 @@ export class EdgeComposition
             throw new Error(E.BadRelayBind)
         }
         return { Relay: new EdgeRelay(client), Port: port, Bind: bind }
+    }
+
+    /** The image proxy (C3.5), when its port is set: verifies grants with the trust root's public key and asks admin per digest. */
+    private static RegistryOf(env: NodeJS.ProcessEnv, client: InternalApiClient): ComposedRegistry | undefined
+    {
+        const E = EdgeComposition
+        const raw = env[E.RegistryPortEnvVar]?.trim() ?? ''
+        if (raw === '')
+        {
+            return undefined
+        }
+        const port = Number(raw)
+        if (!Number.isInteger(port) || port < 1 || port > E.MaxPort)
+        {
+            throw new Error(E.BadRegistryPort)
+        }
+        const bind = env[E.RegistryBindEnvVar]?.trim() || E.DefaultBind
+        if (isIP(bind) === 0)
+        {
+            throw new Error(E.BadRegistryBind)
+        }
+        const upstream = E.UpstreamOf(env[E.RegistryUpstreamEnvVar])
+        const trustRoot = E.TrustRootOf(env[E.TrustRootEnvVar])
+        return { Listener: new RegistryListener(new RegistryProxy(upstream, client, trustRoot, {}, new SystemProtocolClock())), Port: port, Bind: bind }
+    }
+
+    private static UpstreamOf(raw: string | undefined): URL
+    {
+        const E = EdgeComposition
+        let url: URL
+        try
+        {
+            url = new URL(raw?.trim() || E.DefaultUpstream)
+        }
+        catch
+        {
+            throw new Error(E.BadRegistryUpstream)
+        }
+        if (!E.HttpSchemes.has(url.protocol))
+        {
+            throw new Error(E.BadRegistryUpstream)
+        }
+        return url
+    }
+
+    /** The trust root's public key from its file: raw base64url (as the protocol writes it) or an SPKI PEM. No secret. */
+    private static TrustRootOf(file: string | undefined): SigningPublicKey
+    {
+        const E = EdgeComposition
+        const path = file?.trim() ?? ''
+        if (path === '')
+        {
+            throw new Error(E.MissingTrustRoot)
+        }
+        try
+        {
+            const text = readFileSync(path, E.Utf8).trim()
+            return text.startsWith(E.PemMarker) ? SigningPublicKey.FromPem(text) : SigningPublicKey.Parse(text)
+        }
+        catch
+        {
+            throw new Error(E.BadTrustRoot)
+        }
     }
 
     private static AdminUrlOf(raw: string | undefined): string

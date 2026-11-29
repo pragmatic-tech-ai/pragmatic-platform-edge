@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "component": "pragmatic-platform-edge",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "options": [
     {
       "name": "core",
@@ -78,6 +78,42 @@
           "secret": false,
           "default": "0.0.0.0",
           "description": "PRAGMATIC_EDGE_RELAY_BIND: Address of the SNI relay listener (an IP address)."
+        }
+      ]
+    },
+    {
+      "name": "registry",
+      "description": "The read-only image proxy for registry.pragmatic-tech.ai (C3.5): hives pull release images by digest through it. It verifies each hive's pull grant with the trust root public key, asks admin which digests the hive may pull, and reads the upstream registry's public packages anonymously. It holds no secret. Without it the image proxy is off.",
+      "settings": [
+        {
+          "name": "registryPort",
+          "type": "integer",
+          "required": true,
+          "secret": false,
+          "description": "PRAGMATIC_EDGE_REGISTRY_PORT: Port of the image proxy listener (7110 behind the frontdoor's Caddy)."
+        },
+        {
+          "name": "registryBind",
+          "type": "string",
+          "required": false,
+          "secret": false,
+          "default": "0.0.0.0",
+          "description": "PRAGMATIC_EDGE_REGISTRY_BIND: Address of the image proxy listener (an IP address)."
+        },
+        {
+          "name": "trustRootFile",
+          "type": "string",
+          "required": true,
+          "secret": false,
+          "description": "PRAGMATIC_EDGE_TRUST_ROOT_FILE: A file holding the platform trust root PUBLIC key (raw base64url or an SPKI PEM; not a secret) that hive pull grants are verified with."
+        },
+        {
+          "name": "upstream",
+          "type": "url",
+          "required": false,
+          "secret": false,
+          "default": "https://ghcr.io",
+          "description": "PRAGMATIC_EDGE_REGISTRY_UPSTREAM: The http(s) URL of the upstream registry whose public packages the proxy reads."
         }
       ]
     }

@@ -8,7 +8,7 @@ export class PlatformEdgeComponent
 {
     public static readonly Name = 'pragmatic-platform-edge'
     /** The descriptor version: this application's package version (the release test pins it to package.json). */
-    public static readonly Version = '0.1.7'
+    public static readonly Version = '0.1.8'
 
     private static readonly Declaration: ComponentDeclaration = {
         name: PlatformEdgeComponent.Name,
@@ -38,6 +38,16 @@ export class PlatformEdgeComponent
                 settings: [
                     { name: 'relayPort', type: SettingType.Integer, source: 'PRAGMATIC_EDGE_RELAY_PORT', required: true, description: 'Port of the SNI relay listener (7443 behind the frontdoor\'s Caddy).' },
                     { name: 'relayBind', type: SettingType.String, source: 'PRAGMATIC_EDGE_RELAY_BIND', default: '0.0.0.0', description: 'Address of the SNI relay listener (an IP address).' },
+                ],
+            },
+            {
+                name: 'registry',
+                description: 'The read-only image proxy for registry.pragmatic-tech.ai (C3.5): hives pull release images by digest through it. It verifies each hive\'s pull grant with the trust root public key, asks admin which digests the hive may pull, and reads the upstream registry\'s public packages anonymously. It holds no secret. Without it the image proxy is off.',
+                settings: [
+                    { name: 'registryPort', type: SettingType.Integer, source: 'PRAGMATIC_EDGE_REGISTRY_PORT', required: true, description: 'Port of the image proxy listener (7110 behind the frontdoor\'s Caddy).' },
+                    { name: 'registryBind', type: SettingType.String, source: 'PRAGMATIC_EDGE_REGISTRY_BIND', default: '0.0.0.0', description: 'Address of the image proxy listener (an IP address).' },
+                    { name: 'trustRootFile', type: SettingType.String, source: 'PRAGMATIC_EDGE_TRUST_ROOT_FILE', required: true, description: 'A file holding the platform trust root PUBLIC key (raw base64url or an SPKI PEM; not a secret) that hive pull grants are verified with.' },
+                    { name: 'upstream', type: SettingType.Url, source: 'PRAGMATIC_EDGE_REGISTRY_UPSTREAM', default: 'https://ghcr.io', description: 'The http(s) URL of the upstream registry whose public packages the proxy reads.' },
                 ],
             },
         ],

@@ -72,7 +72,7 @@ ARG COMPONENT_DIGEST
 COPY --from=component /component/component.json /pragmatic/component.json
 LABEL ai.pragmatic-tech.component.digest=$COMPONENT_DIGEST
 USER 10001
-EXPOSE 7100 7443
+EXPOSE 7100
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
   CMD node -e "const r=require('node:http').request({host:'127.0.0.1',port:process.env.PRAGMATIC_AGENT_CHANNEL_PORT||7100,path:'/healthz'},x=>process.exit(x.statusCode===200?0:1));r.on('error',()=>process.exit(1));r.end()"
 ENTRYPOINT ["node", "dist/bin/pragmatic-platform-edged.js"]

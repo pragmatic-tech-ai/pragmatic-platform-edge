@@ -4,6 +4,7 @@ import { AgentChannelHost, type IAgentChannelBackend, type IDesktopDiscoveryBack
 import { AgentExchangeFront } from './agent-exchange-front.js'
 import { CustomerApiFront } from './customer-api-front.js'
 import { EdgeClientAddress } from './edge-client-address.js'
+import { HiveIssuerFront } from './hive-issuer-front.js'
 
 /** The listener's request deadlines (Node's own defaults let a slow client hold a connection for five minutes). */
 export interface EdgeHostOptions
@@ -19,7 +20,7 @@ export interface EdgeHostOptions
 /**
  * The edge's one public listener (behind Caddy): the agent channel (the v1 token routes and the signed exchange's
  * verbatim relay, AgentExchangeFront), desktop discovery, a liveness probe and, when configured, the customer API's
- * relay (CustomerApiFront), nothing else. It holds no state of its own besides the
+ * relay (CustomerApiFront) and the Hosted hives' public service-account issuers (HiveIssuerFront), nothing else. It holds no state of its own besides the
  * throttles; every answer comes from the backends or the platform admin console.
  */
 export class EdgeHost
@@ -39,7 +40,7 @@ export class EdgeHost
     private readonly discovery: DesktopDiscoveryEndpoint
     private httpServer: HttpServer | undefined
 
-    public constructor(agent: IAgentChannelBackend, discovery: IDesktopDiscoveryBackend, private readonly trustedProxy: boolean, private readonly customer?: CustomerApiFront, private readonly options: EdgeHostOptions = {}, private readonly exchange?: AgentExchangeFront)
+    public constructor(agent: IAgentChannelBackend, discovery: IDesktopDiscoveryBackend, private readonly trustedProxy: boolean, private readonly customer?: CustomerApiFront, private readonly options: EdgeHostOptions = {}, private readonly exchange?: AgentExchangeFront, private readonly issuer?: HiveIssuerFront)
     {
         this.channel = new AgentChannelHost(agent)
         this.discovery = new DesktopDiscoveryEndpoint(discovery, DesktopDiscoveryEndpoint.NewThrottle())
@@ -107,6 +108,11 @@ export class EdgeHost
         if (this.exchange !== undefined && AgentExchangeFront.Owns(url))
         {
             await this.exchange.Handle(req, res, EdgeClientAddress.Of(req, this.trustedProxy))
+            return
+        }
+        if (this.issuer !== undefined && HiveIssuerFront.Owns(url))
+        {
+            await this.issuer.Handle(req, res, EdgeClientAddress.Of(req, this.trustedProxy))
             return
         }
         if (AgentChannelHost.IsChannelPath(url))

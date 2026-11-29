@@ -21,13 +21,19 @@ class CachedIssuerDocument
  * `GET /hives/<label>/sa/.well-known/openid-configuration` and `GET /hives/<label>/sa/keys` to trust the tokens its
  * cluster projects. Each is relayed to the console's internal `GET /internal/v1/hives/<label>/sa/...` under the
  * internal bearer. The edge keeps no key: it caches the console's 200 answers for five minutes (`Cache-Control:
- * public, max-age=300`), serves the last one again when the console cannot be reached, and answers 404 for a label the
- * console does not know (never cached, so a hive's first report is served at once). A label is one DNS label, checked
- * before anything is relayed; another method is 405. Each request first spends its client address's budget.
+ * public, max-age=300`), serves the last one again for at most a day when the console cannot be reached (so keys the
+ * console has withdrawn never outlive an outage by more than that), and answers 404 for a label the console does not know
+ * (remembered for 30 seconds only, so a hive's first report is served soon). Concurrent requests for one document share
+ * one relay. A label is one DNS label, checked before anything is relayed; another method is 405. A request the cache
+ * cannot answer first spends its client address's budget.
  */
 export class HiveIssuerFront
 {
     public static readonly CacheTtlMs = 5 * 60 * 1000
+    /** How long the last good document is served while the console cannot answer. */
+    public static readonly MaxStaleMs = 24 * 60 * 60 * 1000
+    /** How long an unknown label's 404 is remembered (a first report is served within this). */
+    public static readonly NotFoundTtlMs = 30 * 1000
     public static readonly MaxCachedDocuments = 4096
     private static readonly PublicPattern = /^\/hives\/([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)\/sa\/(\.well-known\/openid-configuration|keys)$/
     private static readonly DiscoverySegment = '.well-known/openid-configuration'
@@ -41,6 +47,7 @@ export class HiveIssuerFront
     private static readonly RetryAfterHeader = 'Retry-After'
     private static readonly NoStore = 'no-store'
     private static readonly PublicCache = 'public, max-age=300'
+    private static readonly StaleCache = 'public, max-age=60'
     private static readonly StatusOk = 200
     private static readonly StatusNotFound = 404
     private static readonly StatusUnauthorized = 401
@@ -55,6 +62,10 @@ export class HiveIssuerFront
     private static readonly JsonType = 'application/json; charset=utf-8'
 
     private readonly cache = new Map<string, CachedIssuerDocument>()
+    /** Internal path -> when the console last said it knows no such issuer. */
+    private readonly notFound = new Map<string, number>()
+    /** Internal path -> the relay in flight for it (concurrent requests share it). */
+    private readonly flights = new Map<string, Promise<InternalApiRelayReply>>()
 
     public constructor(
         private readonly admin: IHiveIssuerRelay,
@@ -75,13 +86,6 @@ export class HiveIssuerFront
     {
         const H = HiveIssuerFront
         req.resume()
-        const budget = this.limit.HitAddress(clientAddress)
-        if (!budget.Allowed)
-        {
-            res.setHeader(H.RetryAfterHeader, String(budget.RetryAfterSeconds()))
-            H.Refuse(res, H.StatusUnavailable, H.UnavailableBody)
-            return
-        }
         if (req.method !== PlaneHttp.MethodGet)
         {
             res.setHeader(H.AllowHeader, PlaneHttp.MethodGet)
@@ -91,28 +95,40 @@ export class HiveIssuerFront
         const matched = H.PublicPattern.exec(H.PathOf(req.url ?? ''))
         if (matched === null)
         {
-            res.setHeader(H.CacheControlHeader, H.NoStore)
-            PlaneHttp.WriteNotFound(res)
+            H.NotFound(res)
             return
         }
         const label = matched[1] as string
         const internalName = matched[2] === H.DiscoverySegment ? H.InternalDiscoveryName : matched[2] as string
-        await this.Serve(res, H.InternalPrefix + label + H.InternalMiddle + internalName)
+        await this.Serve(res, clientAddress, H.InternalPrefix + label + H.InternalMiddle + internalName)
     }
 
-    private async Serve(res: ServerResponse, internalPath: string): Promise<void>
+    private async Serve(res: ServerResponse, clientAddress: string, internalPath: string): Promise<void>
     {
         const H = HiveIssuerFront
         const cached = this.cache.get(internalPath)
         if (cached !== undefined && this.now() - cached.TakenAt < H.CacheTtlMs)
         {
-            H.Answer(res, cached.Body)
+            H.Answer(res, cached.Body, H.PublicCache)
+            return
+        }
+        const missedAt = this.notFound.get(internalPath)
+        if (missedAt !== undefined && this.now() - missedAt < H.NotFoundTtlMs)
+        {
+            H.NotFound(res)
+            return
+        }
+        const budget = this.limit.HitAddress(clientAddress)
+        if (!budget.Allowed)
+        {
+            res.setHeader(H.RetryAfterHeader, String(budget.RetryAfterSeconds()))
+            H.Refuse(res, H.StatusUnavailable, H.UnavailableBody)
             return
         }
         let reply: InternalApiRelayReply
         try
         {
-            reply = await this.admin.Get(internalPath, H.MaxReplyBytes)
+            reply = await this.Relay(internalPath)
         }
         catch (error)
         {
@@ -125,15 +141,16 @@ export class HiveIssuerFront
         }
         if (reply.Status === H.StatusOk)
         {
+            this.notFound.delete(internalPath)
             this.Remember(internalPath, reply.Body)
-            H.Answer(res, reply.Body)
+            H.Answer(res, reply.Body, H.PublicCache)
             return
         }
         if (reply.Status === H.StatusNotFound)
         {
             this.cache.delete(internalPath)
-            res.setHeader(H.CacheControlHeader, H.NoStore)
-            PlaneHttp.WriteNotFound(res)
+            this.RememberNotFound(internalPath)
+            H.NotFound(res)
             return
         }
         if (reply.Status === H.StatusUnauthorized)
@@ -143,13 +160,25 @@ export class HiveIssuerFront
         this.AnswerStaleOrUnavailable(res, cached)
     }
 
-    /** The console could not answer: the last good document (public keys change rarely) or 503. */
+    /** One relay per document at a time: a request that arrives while it is in flight waits for its answer. */
+    private Relay(internalPath: string): Promise<InternalApiRelayReply>
+    {
+        let flight = this.flights.get(internalPath)
+        if (flight === undefined)
+        {
+            flight = this.admin.Get(internalPath, HiveIssuerFront.MaxReplyBytes).finally(() => this.flights.delete(internalPath))
+            this.flights.set(internalPath, flight)
+        }
+        return flight
+    }
+
+    /** The console could not answer: the last good document while it is at most a day old (public keys change rarely), else 503. */
     private AnswerStaleOrUnavailable(res: ServerResponse, cached: CachedIssuerDocument | undefined): void
     {
         const H = HiveIssuerFront
-        if (cached !== undefined)
+        if (cached !== undefined && this.now() - cached.TakenAt < H.MaxStaleMs)
         {
-            H.Answer(res, cached.Body)
+            H.Answer(res, cached.Body, H.StaleCache)
             return
         }
         H.Refuse(res, H.StatusUnavailable, H.UnavailableBody)
@@ -157,22 +186,39 @@ export class HiveIssuerFront
 
     private Remember(internalPath: string, body: Buffer): void
     {
-        const H = HiveIssuerFront
-        if (!this.cache.has(internalPath) && this.cache.size >= H.MaxCachedDocuments)
-        {
-            const oldest = this.cache.keys().next().value
-            if (oldest !== undefined)
-            {
-                this.cache.delete(oldest)
-            }
-        }
+        HiveIssuerFront.Bound(this.cache, internalPath)
         this.cache.set(internalPath, new CachedIssuerDocument(body, this.now()))
     }
 
-    private static Answer(res: ServerResponse, body: Buffer): void
+    private RememberNotFound(internalPath: string): void
+    {
+        HiveIssuerFront.Bound(this.notFound, internalPath)
+        this.notFound.set(internalPath, this.now())
+    }
+
+    /** Makes room for a new key: the oldest entry goes once the map holds MaxCachedDocuments. */
+    private static Bound(map: Map<string, unknown>, key: string): void
+    {
+        if (!map.has(key) && map.size >= HiveIssuerFront.MaxCachedDocuments)
+        {
+            const oldest = map.keys().next().value
+            if (oldest !== undefined)
+            {
+                map.delete(oldest)
+            }
+        }
+    }
+
+    private static NotFound(res: ServerResponse): void
+    {
+        res.setHeader(HiveIssuerFront.CacheControlHeader, HiveIssuerFront.NoStore)
+        PlaneHttp.WriteNotFound(res)
+    }
+
+    private static Answer(res: ServerResponse, body: Buffer, cacheControl: string): void
     {
         const H = HiveIssuerFront
-        res.writeHead(H.StatusOk, { [H.ContentTypeHeader]: H.JsonType, [H.CacheControlHeader]: H.PublicCache })
+        res.writeHead(H.StatusOk, { [H.ContentTypeHeader]: H.JsonType, [H.CacheControlHeader]: cacheControl })
         res.end(body)
     }
 

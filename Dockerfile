@@ -62,6 +62,7 @@ RUN groupadd --system --gid 10001 pragmatic && useradd --system --create-home --
 WORKDIR /workspace/pragmatic-platform-edge
 
 FROM runtime AS pragmatic-platform-edge
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
 COPY --from=build /workspace/pragmatic-platform-edge/package.json /workspace/pragmatic-platform-edge/package.json
 COPY --from=build /workspace/pragmatic-platform-edge/node_modules /workspace/pragmatic-platform-edge/node_modules
 COPY --from=build /workspace/pragmatic-platform-edge/dist /workspace/pragmatic-platform-edge/dist

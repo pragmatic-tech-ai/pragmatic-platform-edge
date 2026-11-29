@@ -22,21 +22,27 @@ class FakeConsole implements IHiveIssuerRelay
     public static readonly Label = 'acme-ab2c'
     public readonly Asked: string[] = []
     public Down = false
+    /** While set, every reply waits for it. */
+    public Gate: Promise<void> | undefined
     public Status = 200
     public Version = 1
+    /** Labels the console knows, besides the fixed one. */
+    public readonly Known = new Set<string>([FakeConsole.Label])
 
-    public Get(path: string): Promise<InternalApiRelayReply>
+    public async Get(path: string): Promise<InternalApiRelayReply>
     {
         this.Asked.push(path)
+        await this.Gate
         if (this.Down)
         {
-            return Promise.reject(new InternalApiUnavailableError())
+            throw new InternalApiUnavailableError()
         }
-        if (this.Status !== 200 || !path.startsWith('/internal/v1/hives/' + FakeConsole.Label + '/sa/'))
+        const known = [...this.Known].some(label => path.startsWith('/internal/v1/hives/' + label + '/sa/'))
+        if (this.Status !== 200 || !known)
         {
-            return Promise.resolve(new InternalApiRelayReply(this.Status === 200 ? 404 : this.Status, Buffer.from('{"error":"No such issuer"}'), 'application/json'))
+            return new InternalApiRelayReply(this.Status === 200 ? 404 : this.Status, Buffer.from('{"error":"No such issuer"}'), 'application/json')
         }
-        return Promise.resolve(new InternalApiRelayReply(200, Buffer.from(JSON.stringify({ path, version: this.Version })), 'application/json; charset=utf-8'))
+        return new InternalApiRelayReply(200, Buffer.from(JSON.stringify({ path, version: this.Version })), 'application/json; charset=utf-8')
     }
 }
 
@@ -140,8 +146,39 @@ describe('HiveIssuerFront', () =>
         const unknown = await F.Send(host, 'GET', '/hives/nobody-zzzz/sa/keys')
         assert.equal(unknown.Status, 404)
         assert.equal(unknown.Headers['cache-control'], 'no-store')
+        assert.equal((await F.Send(host, 'GET', '/hives/nobody-zzzz/sa/keys')).Status, 404)
+        assert.equal(console.Asked.length, 1)
+        clock += 31_000
         await F.Send(host, 'GET', '/hives/nobody-zzzz/sa/keys')
         assert.equal(console.Asked.length, 2)
+    })
+
+    it('a label that was unknown is served within thirty seconds of its first report', async () =>
+    {
+        const console = new FakeConsole()
+        host = await F.Start(Front(console))
+        assert.equal((await F.Send(host, 'GET', '/hives/late-aaaa/sa/keys')).Status, 404)
+        console.Known.add('late-aaaa')
+        assert.equal((await F.Send(host, 'GET', '/hives/late-aaaa/sa/keys')).Status, 404)
+        clock += 31_000
+        assert.equal((await F.Send(host, 'GET', '/hives/late-aaaa/sa/keys')).Status, 200)
+    })
+
+    it('requests for one document that arrive while it is being fetched share one relay', async () =>
+    {
+        const console = new FakeConsole()
+        let release: () => void = () => undefined
+        console.Gate = new Promise<void>(resolve => { release = resolve })
+        host = await F.Start(Front(console))
+        const replies = [F.Send(host, 'GET', F.KeysPath), F.Send(host, 'GET', F.KeysPath), F.Send(host, 'GET', F.KeysPath)]
+        while (console.Asked.length === 0)
+        {
+            await new Promise<void>(resolve => setTimeout(resolve, 5))
+        }
+        await new Promise<void>(resolve => setTimeout(resolve, 100))
+        release()
+        assert.deepEqual((await Promise.all(replies)).map(reply => reply.Status), [200, 200, 200])
+        assert.equal(console.Asked.length, 1)
     })
 
     it('a label that is not a DNS label, another path under /hives or a query is never relayed as such', async () =>
@@ -181,6 +218,7 @@ describe('HiveIssuerFront', () =>
         clock += 10 * 60 * 1000
         const stale = await F.Send(host, 'GET', F.KeysPath)
         assert.equal(stale.Status, 200)
+        assert.equal(stale.Headers['cache-control'], 'public, max-age=60')
         console.Down = false
         console.Status = 401
         clock += 10 * 60 * 1000
@@ -189,15 +227,31 @@ describe('HiveIssuerFront', () =>
         assert.equal((await F.Send(host, 'GET', F.DiscoveryPath)).Status, 503)
     })
 
-    it('spends the client address\'s budget: past it, 503 with Retry-After', async () =>
+    it('a document is never served stale for more than a day, however long the console stays away', async () =>
+    {
+        const console = new FakeConsole()
+        host = await F.Start(Front(console))
+        await F.Send(host, 'GET', F.KeysPath)
+        console.Down = true
+        clock += HiveIssuerFront.MaxStaleMs - 1000
+        assert.equal((await F.Send(host, 'GET', F.KeysPath)).Status, 200)
+        clock += 2000
+        assert.equal((await F.Send(host, 'GET', F.KeysPath)).Status, 503)
+    })
+
+    it('spends the client address\'s budget only on requests the cache cannot answer: past it, 503 with Retry-After', async () =>
     {
         const console = new FakeConsole()
         host = await F.Start(Front(console, [], new AgentExchangeRateLimit({ PerAddressPerMinute: 2 })))
-        await F.Send(host, 'GET', F.KeysPath)
-        await F.Send(host, 'GET', F.KeysPath)
-        const limited = await F.Send(host, 'GET', F.KeysPath)
+        for (let n = 0; n < 5; n++)
+        {
+            assert.equal((await F.Send(host, 'GET', F.KeysPath)).Status, 200)
+        }
+        assert.equal((await F.Send(host, 'GET', F.DiscoveryPath)).Status, 200)
+        const limited = await F.Send(host, 'GET', '/hives/other-bbbb/sa/keys')
         assert.equal(limited.Status, 503)
         assert.ok(limited.Headers['retry-after'] !== undefined)
+        assert.equal((await F.Send(host, 'GET', F.KeysPath)).Status, 200)
     })
 
     it('without the front the paths are 404', async () =>

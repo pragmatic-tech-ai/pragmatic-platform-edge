@@ -29,6 +29,8 @@ ceiling for all cabinet traffic together; the per-bearer limit is what binds one
 | `PRAGMATIC_INTERNAL_API_SECRET_FILE` | required | A mounted file holding the internal API's shared secret |
 | `PRAGMATIC_EDGE_TRUSTED_PROXY` | `false` | Whether a trusted proxy sits in front (`x-forwarded-for` is then the client) |
 | `PRAGMATIC_EDGE_CUSTOMER_API_SECRET_FILE` | unset (customer API off: the prefix is 404) | A mounted file holding the customer-API link's shared secret (at least 32 bytes; the console's `PRAGMATIC_ADMIN_CUSTOMER_API_SECRET_FILE`) |
+| `PRAGMATIC_EDGE_RELAY_PORT` | unset (relay off: `/agent/v2/tunnel` is 404, no SNI listener) | Port of the TLS-passthrough SNI relay (7443 behind frontdoor's Caddy layer-4 route); also enables the agents' tunnel endpoint |
+| `PRAGMATIC_EDGE_RELAY_BIND` | `0.0.0.0` | Address of the SNI relay listener (an IP address) |
 
 The image's entry point is `node dist/bin/pragmatic-platform-edged.js` under `/workspace/pragmatic-platform-edge`, run
 as user 10001; no command is needed.

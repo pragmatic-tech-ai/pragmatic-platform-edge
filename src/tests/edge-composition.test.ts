@@ -51,6 +51,17 @@ describe('EdgeComposition', () =>
         rmSync(CompositionFixture.Root, { recursive: true, force: true })
     })
 
+    it('the relay is composed only when its port is set, and refuses a bad port or bind', () =>
+    {
+        assert.equal(EdgeComposition.Compose(CompositionFixture.Env()).Relay, undefined)
+        const edge = EdgeComposition.Compose(CompositionFixture.Env({ PRAGMATIC_EDGE_RELAY_PORT: '7443', PRAGMATIC_EDGE_RELAY_BIND: '127.0.0.1' }))
+        assert.equal(edge.Relay?.Port, 7443)
+        assert.equal(edge.Relay?.Bind, '127.0.0.1')
+        assert.equal(EdgeComposition.Compose(CompositionFixture.Env({ PRAGMATIC_EDGE_RELAY_PORT: '7443' })).Relay?.Bind, '0.0.0.0')
+        assert.throws(() => EdgeComposition.Compose(CompositionFixture.Env({ PRAGMATIC_EDGE_RELAY_PORT: '70000' })), /PRAGMATIC_EDGE_RELAY_PORT/)
+        assert.throws(() => EdgeComposition.Compose(CompositionFixture.Env({ PRAGMATIC_EDGE_RELAY_PORT: '7443', PRAGMATIC_EDGE_RELAY_BIND: 'not-an-ip' })), /PRAGMATIC_EDGE_RELAY_BIND/)
+    })
+
     it('starts with no data root: a data-root setting under a read-only directory is never touched', async () =>
     {
         const ro = join(CompositionFixture.Root, 'ro')

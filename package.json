@@ -1,6 +1,6 @@
 {
   "name": "@pragmatic-tech-ai/pragmatic-platform-edge",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "private": true,
   "description": "The keyless public platform edge: the agent channel, desktop discovery and /healthz, answered by the platform admin console over its internal API.",
   "license": "Apache-2.0",
@@ -18,16 +18,18 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@pragmatic-tech-ai/pragmatic-component": "^0.22.4",
-    "@pragmatic-tech-ai/pragmatic-hive-protocol": "^0.22.4",
-    "@pragmatic-tech-ai/pragmatic-platform-link": "^0.22.4"
+    "@pragmatic-tech-ai/pragmatic-component": "^0.23.0",
+    "@pragmatic-tech-ai/pragmatic-hive-protocol": "^0.23.0",
+    "@pragmatic-tech-ai/pragmatic-platform-link": "^0.23.0",
+    "ws": "^8.23.1"
   },
   "devDependencies": {
-    "@pragmatic-tech-ai/pragmatic-app-host": "^0.22.4",
-    "@pragmatic-tech-ai/pragmatic-customer-api-contract": "^0.22.4",
-    "@pragmatic-tech-ai/pragmatic-entitlements-contract": "^0.22.4",
-    "@pragmatic-tech-ai/pragmatic-release-toolkit": "^0.22.4",
+    "@pragmatic-tech-ai/pragmatic-app-host": "^0.23.0",
+    "@pragmatic-tech-ai/pragmatic-customer-api-contract": "^0.23.0",
+    "@pragmatic-tech-ai/pragmatic-entitlements-contract": "^0.23.0",
+    "@pragmatic-tech-ai/pragmatic-release-toolkit": "^0.23.0",
     "@types/node": "^22.20.1",
+    "@types/ws": "^8.18.2",
     "tsx": "^4.19.2",
     "typescript": "^5.7.0"
   },

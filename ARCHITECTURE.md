@@ -37,7 +37,16 @@
   `pragmatic-platform-edge`, version = package version, port `agent-channel` 7100, health `/healthz`);
   `src/release-components.ts` exports it as `Components` for `pragmatic-component-descriptors`, which writes the image's
   `/pragmatic/component.json` and its digest label. `src/tests/descriptor-golden.test.ts` pins its digest. Option
-  `customerApi` carries the customer-API secret file.
+  `customerApi` carries the customer-API secret file; option `relay` the relay's port and bind.
+- **The relay** (`src/relay/`, C5.2; option `relay`) - TLS passthrough for `<label>.hives.pragmatic-tech.ai`. `SniRelayListener`
+  (port 7443; frontdoor's Caddy layer 4 hands the hive names over as raw TCP) reads only the ClientHello's SNI
+  (`ClientHelloSni`: 10 s, 16 KiB, SNI required, every byte read is forwarded), looks the name up in the `TunnelTable`
+  and pipes the connection through a stream of the `AgentTunnel` serving it; at most 1024 relay connections, 64 streams
+  per tunnel. `TunnelEndpoint` upgrades `/agent/v2/tunnel`, relays the agent's signed `TunnelHello` verbatim to admin's
+  `/internal/v1/tunnel/admit` and admits the names admin answers (the edge verifies nothing and holds no key). Framing:
+  text control frames (`TunnelFrames`), binary `[u32 stream id][payload <= 64 KiB]`; back-pressure at 1 MiB buffered; a
+  dropped tunnel destroys its streams (`tunnel-lost`, the client gets a TCP reset) and leaves its names unserved; the
+  newer tunnel for a name wins. The edge logs names and outcomes, never stream bytes.
 - **Dependencies** - pragmatic-platform-link and pragmatic-component; neither declares a peer, so the production tree
   holds no TODL engine, no todl-runtime and no Mural (`no-engine-packages.test.ts`). The customer-API contracts and
   app-host are devDependencies (parity and round-trip tests) and never reach the image. `closure.json` lists what the image copies; `pragmatic-closure-check`

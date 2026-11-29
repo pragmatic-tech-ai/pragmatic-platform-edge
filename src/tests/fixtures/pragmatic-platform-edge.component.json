@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "component": "pragmatic-platform-edge",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "options": [
     {
       "name": "core",
@@ -57,6 +57,27 @@
           "required": true,
           "secret": true,
           "description": "PRAGMATIC_EDGE_CUSTOMER_API_SECRET_FILE: The shared secret of the edge to admin customer API link (a mounted secret file, at least 32 bytes; the same secret as admin's PRAGMATIC_ADMIN_CUSTOMER_API_SECRET_FILE)."
+        }
+      ]
+    },
+    {
+      "name": "relay",
+      "description": "The TLS-passthrough relay for hive subdomains: an SNI listener (Caddy's layer-4 route hands `*.hives.pragmatic-tech.ai` to it) and the agents' tunnel endpoint on the public listener, `/agent/v2/tunnel`, admitted by the platform admin console. Reads only the ClientHello SNI and holds no key. Without it the tunnel path answers 404.",
+      "settings": [
+        {
+          "name": "relayPort",
+          "type": "integer",
+          "required": true,
+          "secret": false,
+          "description": "PRAGMATIC_EDGE_RELAY_PORT: Port of the SNI relay listener (7443 behind the frontdoor's Caddy)."
+        },
+        {
+          "name": "relayBind",
+          "type": "string",
+          "required": false,
+          "secret": false,
+          "default": "0.0.0.0",
+          "description": "PRAGMATIC_EDGE_RELAY_BIND: Address of the SNI relay listener (an IP address)."
         }
       ]
     }

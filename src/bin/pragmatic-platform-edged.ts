@@ -11,6 +11,7 @@ export class PlatformEdgeBin
 {
     private static readonly ListeningPrefix = 'Edge listening on '
     private static readonly PortSeparator = ':'
+    private static readonly RelayPrefix = 'SNI relay listening on '
     private static readonly TrustedProxySuffix = ' (client addresses from the trusted proxy)'
     private static readonly FailurePrefix = 'pragmatic-platform-edged: '
 
@@ -20,8 +21,13 @@ export class PlatformEdgeBin
         const E = PlatformEdgeBin
         const edge = EdgeComposition.Compose(env)
         await edge.Host.Listen(edge.Port, edge.Bind)
+        await edge.Relay?.Relay.Listen(edge.Relay.Port, edge.Relay.Bind)
         EdgeShutdown.Install(edge.Host)
         console.log(E.ListeningPrefix + edge.Bind + E.PortSeparator + String(edge.Port) + (edge.TrustedProxy ? E.TrustedProxySuffix : ''))
+        if (edge.Relay !== undefined)
+        {
+            console.log(E.RelayPrefix + edge.Relay.Bind + E.PortSeparator + String(edge.Relay.Port))
+        }
     }
 
     public static IsEntryPoint(): boolean

@@ -8,7 +8,7 @@ export class PlatformEdgeComponent
 {
     public static readonly Name = 'pragmatic-platform-edge'
     /** The descriptor version: this application's package version (the release test pins it to package.json). */
-    public static readonly Version = '0.1.4'
+    public static readonly Version = '0.1.5'
 
     private static readonly Declaration: ComponentDeclaration = {
         name: PlatformEdgeComponent.Name,
@@ -30,6 +30,14 @@ export class PlatformEdgeComponent
                 description: 'The customer API relay: /api/customer/v1/<operation> on the public listener, relayed to the internal customer API of admin with the customer\'s own central-login token, which admin verifies. Without it the prefix answers 404.',
                 settings: [
                     { name: 'secretFile', type: SettingType.String, source: 'PRAGMATIC_EDGE_CUSTOMER_API_SECRET_FILE', required: true, secret: true, description: 'The shared secret of the edge to admin customer API link (a mounted secret file, at least 32 bytes; the same secret as admin\'s PRAGMATIC_ADMIN_CUSTOMER_API_SECRET_FILE).' },
+                ],
+            },
+            {
+                name: 'relay',
+                description: 'The TLS-passthrough relay for hive subdomains: an SNI listener (Caddy\'s layer-4 route hands `*.hives.pragmatic-tech.ai` to it) and the agents\' tunnel endpoint on the public listener, `/agent/v2/tunnel`, admitted by the platform admin console. Reads only the ClientHello SNI and holds no key. Without it the tunnel path answers 404.',
+                settings: [
+                    { name: 'relayPort', type: SettingType.Integer, source: 'PRAGMATIC_EDGE_RELAY_PORT', required: true, description: 'Port of the SNI relay listener (7443 behind the frontdoor\'s Caddy).' },
+                    { name: 'relayBind', type: SettingType.String, source: 'PRAGMATIC_EDGE_RELAY_BIND', default: '0.0.0.0', description: 'Address of the SNI relay listener (an IP address).' },
                 ],
             },
         ],

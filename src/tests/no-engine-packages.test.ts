@@ -13,7 +13,7 @@ class EnginePackages
     public static readonly Todl = '@pragmatic-tech-ai/todl'
     public static readonly Engine: readonly string[] = [EnginePackages.Todl, '@pragmatic-tech-ai/todl-runtime', '@pragmatic-tech-ai/mural']
     public static readonly DevOnly: readonly string[] = [...EnginePackages.Engine, '@pragmatic-tech-ai/pragmatic-app-host', '@pragmatic-tech-ai/pragmatic-customer-api-contract', '@pragmatic-tech-ai/pragmatic-entitlements-contract']
-    public static readonly Runtime: readonly string[] = ['@pragmatic-tech-ai/pragmatic-platform-link', '@pragmatic-tech-ai/pragmatic-component', '@pragmatic-tech-ai/pragmatic-hive-protocol']
+    public static readonly Runtime: readonly string[] = ['@pragmatic-tech-ai/pragmatic-platform-link', '@pragmatic-tech-ai/pragmatic-component', '@pragmatic-tech-ai/pragmatic-hive-protocol', 'ws']
 }
 
 describe('no engine packages in the image', () =>

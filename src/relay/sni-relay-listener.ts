@@ -15,6 +15,8 @@ export interface SniRelayOptions
     IdleTimeoutMs?: number
     /** Where the one-line, payload-free records go (default stderr). */
     Log?: (line: string) => void
+    /** The clock for the log's sampling window (tests). */
+    Now?: () => number
 }
 
 /**
@@ -28,6 +30,12 @@ export class SniRelayListener
     public static readonly DefaultPort = 7443
     public static readonly DefaultMaxConnections = 1024
     public static readonly DefaultIdleTimeoutMs = 10 * 60_000
+    /** When the relay is this full, a client has only `CrowdedHelloTimeoutMs` to send its ClientHello (slow clients cannot hold the cap). */
+    public static readonly CrowdedShare = 0.75
+    public static readonly CrowdedHelloTimeoutMs = 2000
+    /** At most this many log lines per window; the rest are counted and summarised (an unauthenticated client cannot flood the log). */
+    public static readonly LogLinesPerWindow = 20
+    public static readonly LogWindowMs = 10_000
     private static readonly ErrorEvent = 'error'
     private static readonly CloseEvent = 'close'
     private static readonly TimeoutEvent = 'timeout'
@@ -38,8 +46,12 @@ export class SniRelayListener
     private static readonly RefusedLine = 'refused hello: '
     private static readonly FailedLine = 'stream failed for '
     private static readonly UnknownReason = 'error'
+    private static readonly SuppressedLine = 'lines suppressed: '
 
     private server: Server | undefined
+    private logWindowStart = 0
+    private logWindowLines = 0
+    private suppressed = 0
     private readonly sockets = new Set<Socket>()
 
     public constructor(private readonly table: TunnelTable, private readonly options: SniRelayOptions = {})
@@ -97,7 +109,7 @@ export class SniRelayListener
         let buffered: Buffer
         try
         {
-            const hello = await ClientHelloSni.Read(socket, this.options.HelloTimeoutMs, this.options.MaxHelloBytes)
+            const hello = await ClientHelloSni.Read(socket, this.HelloTimeoutMs(), this.options.MaxHelloBytes)
             name = hello.Name
             buffered = hello.Buffered
         }
@@ -148,7 +160,39 @@ export class SniRelayListener
         socket.resume()
     }
 
+    /** The time a client has for its ClientHello: the configured one, or a short one while the relay is nearly full. */
+    private HelloTimeoutMs(): number
+    {
+        const S = SniRelayListener
+        const configured = this.options.HelloTimeoutMs ?? ClientHelloSni.DefaultTimeoutMs
+        const crowded = this.sockets.size >= (this.options.MaxConnections ?? S.DefaultMaxConnections) * S.CrowdedShare
+        return crowded ? Math.min(configured, S.CrowdedHelloTimeoutMs) : configured
+    }
+
     private Record(line: string): void
+    {
+        const S = SniRelayListener
+        const now = (this.options.Now ?? Date.now)()
+        if (now - this.logWindowStart >= S.LogWindowMs)
+        {
+            this.logWindowStart = now
+            this.logWindowLines = 0
+        }
+        if (this.logWindowLines >= S.LogLinesPerWindow)
+        {
+            this.suppressed += 1
+            return
+        }
+        if (this.suppressed > 0 && this.logWindowLines === 0)
+        {
+            this.Write(S.SuppressedLine + String(this.suppressed))
+            this.suppressed = 0
+        }
+        this.logWindowLines += 1
+        this.Write(line)
+    }
+
+    private Write(line: string): void
     {
         const log = this.options.Log
         if (log === undefined)

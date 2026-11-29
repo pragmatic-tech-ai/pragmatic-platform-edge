@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { CloseStream, OpenStream, StreamCloseReason, StreamOpened } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
-import { AgentTunnel, StreamRefusedError, TunnelCapacityError, TunnelLostError } from '../agent-tunnel.js'
+import { AgentTunnel, StreamOverflowError, StreamRefusedError, TunnelCapacityError, TunnelLostError } from '../agent-tunnel.js'
 import { FakeTunnelSocket } from './fake-tunnel-socket.js'
 
 class TunnelWorld
@@ -111,19 +111,30 @@ describe('AgentTunnel', () =>
         assert.equal(written, true)
     })
 
-    it('stops reading the tunnel while a stream\'s consumer is slow, and resumes when it reads', async () =>
+    it('a client that stops reading is reset once its unread bytes pass the limit; the tunnel and the other streams go on', async () =>
     {
-        const world = new TunnelWorld()
-        const stream = await world.Tunnel.OpenStream(TunnelWorld.Name)
-        stream.pause()
-        for (let index = 0; index < 10; index += 1)
+        const socket = new FakeTunnelSocket()
+        const tunnel = new AgentTunnel(socket, [TunnelWorld.Name], { PollMs: 5, OpenTimeoutMs: 300, StreamBufferBytes: 200_000 })
+        const slow = await tunnel.OpenStream(TunnelWorld.Name)
+        const quick = await tunnel.OpenStream(TunnelWorld.Name)
+        const errors: unknown[] = []
+        slow.on('error', error => errors.push(error))
+        const got: Buffer[] = []
+        quick.on('data', (chunk: Buffer) => got.push(chunk))
+        slow.pause()
+        for (let index = 0; index < 5; index += 1)
         {
-            world.Socket.AgentSends(1, Buffer.alloc(60_000, 4))
+            socket.AgentSends(1, Buffer.alloc(60_000, 4))
         }
-        assert.equal(world.Socket.ReadingPaused, true)
-        stream.resume()
         await TunnelWorld.Settle()
-        assert.equal(world.Socket.ReadingPaused, false)
+        assert.ok(errors.length === 1 && errors[0] instanceof StreamOverflowError)
+        assert.ok(slow.destroyed)
+        assert.equal(socket.Closed, false, 'the tunnel stays up: one client cannot wedge it')
+        assert.equal(socket.ClosedStreams().filter(frame => frame.StreamId === 1 && frame.Reason === StreamCloseReason.Error).length, 1, 'the agent is told to drop the stream')
+        socket.AgentSends(2, Buffer.from('still flowing'))
+        await TunnelWorld.Settle()
+        assert.equal(Buffer.concat(got).toString(), 'still flowing')
+        assert.equal(tunnel.StreamCount, 1)
     })
 
     it('a remote close ends the stream; a local destroy tells the agent', async () =>

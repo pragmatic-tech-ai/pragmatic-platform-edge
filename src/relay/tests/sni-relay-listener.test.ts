@@ -154,6 +154,41 @@ describe('SniRelayListener', () =>
         await world.Listener.Close()
     })
 
+    it('a flood of unserved connections writes a bounded number of log lines, then says how many it left out', async () =>
+    {
+        let now = 1_000_000
+        const world = new RelayWorld({ Now: () => now })
+        const port = await world.Start()
+        for (let index = 0; index < 60; index += 1)
+        {
+            const client = RelayWorld.Client(port)
+            client.write(RelayWorld.Hello(RelayWorld.Unserved))
+            await RelayWorld.Closed(client)
+        }
+        assert.equal(world.Log.length, SniRelayListener.LogLinesPerWindow, 'one window: at most 20 lines')
+        now += SniRelayListener.LogWindowMs
+        const client = RelayWorld.Client(port)
+        client.write(RelayWorld.Hello(RelayWorld.Unserved))
+        await RelayWorld.Closed(client)
+        assert.ok(world.Log.some(line => line.includes('lines suppressed: 40')), world.Log.slice(-3).join(' | '))
+        await world.Listener.Close()
+    })
+
+    it('a nearly full relay gives a new client only two seconds for its ClientHello', async () =>
+    {
+        const world = new RelayWorld({ MaxConnections: 4, HelloTimeoutMs: 30_000 })
+        const port = await world.Start()
+        const silent = [RelayWorld.Client(port), RelayWorld.Client(port), RelayWorld.Client(port)]
+        await RelayWorld.Settle(100)
+        const late = RelayWorld.Client(port)
+        const started = Date.now()
+        await RelayWorld.Closed(late)
+        const waited = Date.now() - started
+        assert.ok(waited >= 1500 && waited < 5000, 'closed after about 2 s, not 30: ' + String(waited))
+        silent.forEach(client => client.destroy())
+        await world.Listener.Close()
+    })
+
     it('the edge never logs payload bytes', async () =>
     {
         const world = new RelayWorld()

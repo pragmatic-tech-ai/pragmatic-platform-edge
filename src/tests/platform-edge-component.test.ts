@@ -10,7 +10,7 @@ class PlatformEdgeComponentFixture
 {
     public static readonly Here = dirname(fileURLToPath(import.meta.url))
     public static readonly Golden = join(PlatformEdgeComponentFixture.Here, 'fixtures', 'pragmatic-platform-edge.component.json')
-    public static readonly Digest = 'sha256:c47b8a3cf0d4d38490d986d88789cdfd7552f333a493021f2645939115082513'
+    public static readonly Digest = 'sha256:c5bbc5ae2dc7722225b11dce74dc43fb52b7b7c64d45f2fc33c58eff350641f6'
     public static readonly Readers = [['..', 'edge-composition.ts'], ['..', 'bin', 'pragmatic-platform-edged.ts']].map(path => join(PlatformEdgeComponentFixture.Here, ...path))
         .concat([join(dirname(fileURLToPath(import.meta.resolve('@pragmatic-tech-ai/pragmatic-platform-link'))), 'internal-api-link.js')])
     public static readonly Undeclared: readonly string[] = []

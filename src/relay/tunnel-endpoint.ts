@@ -93,13 +93,22 @@ export class TunnelEndpoint
             socket.end(T.Refused503)
             return
         }
+        // A slot is held from the upgrade until the tunnel is admitted or refused, or the raw socket closes: whichever comes first,
+        // once. A handshake `ws` rejects (a bad key, version or extension) never reaches the callback, and only the close frees it.
         this.pending += 1
+        let released = false
+        const release = (): void =>
+        {
+            if (!released)
+            {
+                released = true
+                this.pending -= 1
+            }
+        }
+        socket.once(T.CloseEvent, release)
         this.server.handleUpgrade(req, socket, head, ws =>
         {
-            void this.Admit(ws).finally(() =>
-            {
-                this.pending -= 1
-            })
+            void this.Admit(ws).finally(release)
         })
     }
 

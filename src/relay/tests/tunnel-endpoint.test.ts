@@ -41,9 +41,9 @@ class EndpointWorld
     public RelayPort = 0
     public readonly Log: string[] = []
 
-    public constructor(helloTimeoutMs = 2000)
+    public constructor(helloTimeoutMs = 2000, maxPending?: number)
     {
-        this.Relay = new EdgeRelay(this.Admin, { Endpoint: { HelloTimeoutMs: helloTimeoutMs, HeartbeatMs: 60_000, Log: line => this.Log.push(line) }, Listener: { Log: line => this.Log.push(line) } })
+        this.Relay = new EdgeRelay(this.Admin, { Endpoint: { HelloTimeoutMs: helloTimeoutMs, ...(maxPending === undefined ? {} : { MaxPending: maxPending }), HeartbeatMs: 60_000, Log: line => this.Log.push(line) }, Listener: { Log: line => this.Log.push(line) } })
     }
 
     public async Start(): Promise<void>
@@ -168,6 +168,28 @@ describe('TunnelEndpoint', () =>
         await once(agent, 'open')
         assert.equal(await EndpointWorld.Closed(agent), 1008)
         assert.equal(world.Admin.Calls.length, 0)
+        await world.Stop()
+    })
+
+    it('upgrades the edge rejects never use up the pending slots: a good agent still gets in afterwards', async () =>
+    {
+        const world = new EndpointWorld(2000, 2)
+        world.Admin.Answer = () => FakeAdmin.Ready(EndpointWorld.Name)
+        await world.Start()
+        for (let index = 0; index < 6; index += 1)
+        {
+            const raw = connect(world.Port, '127.0.0.1')
+            raw.on('error', () => undefined)
+            raw.write('GET ' + TunnelEndpoint.Path + ' HTTP/1.1\r\nHost: edge\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\n\r\n')
+            raw.resume()
+            await new Promise<void>(resolve => raw.once('close', () => resolve()))
+        }
+        const agent = world.Agent()
+        await once(agent, 'open')
+        agent.send('hello')
+        const ready = await EndpointWorld.Next(agent)
+        assert.ok(TunnelFrames.Decode(ready.Text as string) instanceof TunnelReady)
+        agent.close()
         await world.Stop()
     })
 

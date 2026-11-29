@@ -11,9 +11,6 @@ export interface ITunnelSocket
     SendBinary(frame: Buffer, done: (error?: Error) => void): void
     /** Closes the socket without waiting. */
     Close(): void
-    /** Stops (and resumes) reading frames from the network: the other side then waits. */
-    PauseReading(): void
-    ResumeReading(): void
     OnText(handler: (text: string) => void): void
     OnBinary(handler: (frame: Buffer) => void): void
     OnClose(handler: () => void): void

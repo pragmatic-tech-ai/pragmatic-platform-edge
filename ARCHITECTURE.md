@@ -46,7 +46,7 @@
   `/internal/v1/tunnel/admit` and admits the names admin answers (the edge verifies nothing and holds no key). Framing:
   text control frames (`TunnelFrames`), binary `[u32 stream id][payload <= 64 KiB]`; back-pressure at 1 MiB buffered; a
   dropped tunnel destroys its streams (`tunnel-lost`, the client gets a TCP reset) and leaves its names unserved; the
-  newer tunnel for a name wins. The edge logs names and outcomes, never stream bytes.
+  newer tunnel for a name wins. A client that stops reading is reset when more than 4 MiB of what the agent sent for it is unread (the tunnel's socket is never paused for one client, so the heartbeat and the other streams go on). The edge logs names and outcomes (at most 20 lines per 10 s), never stream bytes. The SNI listener binds `PRAGMATIC_EDGE_RELAY_BIND` (default all addresses in the container: the container unit publishes it on the host's loopback only, where Caddy's layer-4 route reaches it).
 - **Dependencies** - pragmatic-platform-link and pragmatic-component; neither declares a peer, so the production tree
   holds no TODL engine, no todl-runtime and no Mural (`no-engine-packages.test.ts`). The customer-API contracts and
   app-host are devDependencies (parity and round-trip tests) and never reach the image. `closure.json` lists what the image copies; `pragmatic-closure-check`

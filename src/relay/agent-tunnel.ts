@@ -29,6 +29,18 @@ export class StreamRefusedError extends Error
     }
 }
 
+/** A client did not read what the agent sent for its stream: the stream is reset, the tunnel and every other stream go on. */
+export class StreamOverflowError extends Error
+{
+    private static readonly ErrorName = 'StreamOverflowError'
+
+    public constructor()
+    {
+        super(StreamCloseReason.Error)
+        this.name = StreamOverflowError.ErrorName
+    }
+}
+
 /** The tunnel already carries its maximum number of streams. */
 export class TunnelCapacityError extends Error
 {
@@ -52,6 +64,8 @@ export interface AgentTunnelOptions
     OpenTimeoutMs?: number
     /** How often a write held back by back-pressure checks the socket again (default 10 ms). */
     PollMs?: number
+    /** Bytes the agent may have sent for one stream that its client has not read yet; more resets that stream (default 4 MiB). */
+    StreamBufferBytes?: number
 }
 
 /** A stream the edge asked the agent to open and the agent has not yet answered. */
@@ -92,15 +106,16 @@ export class TunnelStream extends Duplex
         }
     }
 
-    /** The agent's bytes; false when the reader is behind. */
-    public Deliver(payload: Buffer): boolean
+    /** The agent's bytes, and how many the reader has not taken yet. */
+    public Deliver(payload: Buffer): number
     {
-        return this.push(payload)
+        this.push(payload)
+        return this.readableLength
     }
 
     public override _read(): void
     {
-        this.tunnel.StreamReadable(this)
+        // The agent pushes; nothing is pulled.
     }
 
     public override _write(chunk: Buffer, _encoding: BufferEncoding, callback: (error?: Error | null) => void): void
@@ -129,8 +144,9 @@ export class TunnelStream extends Duplex
  * One agent's tunnel on the edge: the WebSocket, the SNI names the platform admitted for it, and the streams multiplexed
  * over it. The edge opens streams (ids 1 to 2^31-1, at most 64 at once); the agent answers `stream-opened` or
  * `close-stream`. Data frames are `[u32 big-endian stream id][payload of at most 64 KiB]`. A write waits while the socket
- * has more than 1 MiB buffered, and the socket stops being read while any stream's reader is behind (head-of-line
- * blocking is accepted for console traffic). When the tunnel closes every stream is destroyed with a TunnelLostError
+ * has more than 1 MiB buffered. The tunnel's socket is never paused for one client: a stream whose client leaves more than
+ * `StreamBufferBytes` unread is reset instead, so a client that stops reading cannot stall the other streams or starve the
+ * heartbeat. When the tunnel closes every stream is destroyed with a TunnelLostError
  * and nothing more is accepted. Anything the agent sends that the protocol does not allow closes the tunnel.
  */
 export class AgentTunnel
@@ -140,6 +156,7 @@ export class AgentTunnel
     public static readonly BufferLimitBytes = 1024 * 1024
     public static readonly DefaultOpenTimeoutMs = 10_000
     public static readonly DefaultPollMs = 10
+    public static readonly DefaultStreamBufferBytes = 4 * 1024 * 1024
     private static readonly IdBytes = 4
 
     private names: Set<string>
@@ -147,16 +164,17 @@ export class AgentTunnel
     private nextId = 1
     private readonly streams = new Map<number, TunnelStream>()
     private readonly pending = new Map<number, PendingOpen>()
-    private readonly blocked = new Set<TunnelStream>()
     private readonly onClosed: Array<() => void> = []
     private readonly openTimeoutMs: number
     private readonly pollMs: number
+    private readonly streamBufferBytes: number
 
     public constructor(private readonly socket: ITunnelSocket, names: readonly string[], options: AgentTunnelOptions = {})
     {
         this.names = new Set(names)
         this.openTimeoutMs = options.OpenTimeoutMs ?? AgentTunnel.DefaultOpenTimeoutMs
         this.pollMs = options.PollMs ?? AgentTunnel.DefaultPollMs
+        this.streamBufferBytes = options.StreamBufferBytes ?? AgentTunnel.DefaultStreamBufferBytes
         socket.OnText(text => this.OnText(text))
         socket.OnBinary(frame => this.OnBinary(frame))
         socket.OnClose(() => this.Lose())
@@ -240,15 +258,6 @@ export class AgentTunnel
         })
     }
 
-    /** A stream's reader caught up: read the tunnel again when no stream is still behind. */
-    public StreamReadable(stream: TunnelStream): void
-    {
-        if (this.blocked.delete(stream) && this.blocked.size === 0 && !this.closed)
-        {
-            this.socket.ResumeReading()
-        }
-    }
-
     /** Sends a stream's bytes in frames; completes when the socket has taken them and is no longer backed up. */
     public Write(id: number, chunk: Buffer, callback: (error?: Error | null) => void): void
     {
@@ -265,16 +274,7 @@ export class AgentTunnel
     /** Forgets a stream, telling the agent why when it did not close it itself. */
     public Release(id: number, reason: StreamCloseReason | undefined): void
     {
-        const stream = this.streams.get(id)
         this.streams.delete(id)
-        if (stream !== undefined)
-        {
-            this.blocked.delete(stream)
-            if (this.blocked.size === 0 && !this.closed)
-            {
-                this.socket.ResumeReading()
-            }
-        }
         if (reason !== undefined && !this.closed)
         {
             this.Send(new CloseStream(id, reason))
@@ -422,10 +422,9 @@ export class AgentTunnel
             }
             return
         }
-        if (!stream.Deliver(frame.subarray(AgentTunnel.IdBytes)))
+        if (stream.Deliver(frame.subarray(AgentTunnel.IdBytes)) > this.streamBufferBytes)
         {
-            this.blocked.add(stream)
-            this.socket.PauseReading()
+            stream.destroy(new StreamOverflowError())
         }
     }
 
@@ -469,7 +468,6 @@ export class AgentTunnel
         this.pending.clear()
         const streams = [...this.streams.values()]
         this.streams.clear()
-        this.blocked.clear()
         for (const stream of streams)
         {
             stream.destroy(new TunnelLostError())

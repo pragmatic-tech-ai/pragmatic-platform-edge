@@ -17,7 +17,6 @@ export class FakeTunnelSocket implements ITunnelSocket
 {
     public BufferedAmount = 0
     public Closed = false
-    public ReadingPaused = false
     public AutoOpen = true
     public readonly Control: TunnelFrame[] = []
     public readonly Data: SentData[] = []
@@ -48,16 +47,6 @@ export class FakeTunnelSocket implements ITunnelSocket
             this.Closed = true
             this.closed()
         }
-    }
-
-    public PauseReading(): void
-    {
-        this.ReadingPaused = true
-    }
-
-    public ResumeReading(): void
-    {
-        this.ReadingPaused = false
     }
 
     public OnText(handler: (text: string) => void): void

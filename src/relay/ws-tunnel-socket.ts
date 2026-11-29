@@ -33,16 +33,6 @@ export class WsTunnelSocket implements ITunnelSocket
         this.socket.terminate()
     }
 
-    public PauseReading(): void
-    {
-        this.socket.pause()
-    }
-
-    public ResumeReading(): void
-    {
-        this.socket.resume()
-    }
-
     public OnText(handler: (text: string) => void): void
     {
         this.socket.on(WsTunnelSocket.MessageEvent, (data, isBinary) =>

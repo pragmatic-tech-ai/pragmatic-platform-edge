@@ -2,7 +2,7 @@ import { strict as assert } from 'node:assert'
 import { request } from 'node:http'
 import { afterEach, describe, it } from 'node:test'
 import { AgentExchangeLink, AgentExchangeRefusal } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
-import { InternalApiRelayReply, InternalApiRoutes, InternalApiUnavailableError, type AgentChannelReply, type DiscoveryReply, type IAgentChannelBackend, type IDesktopDiscoveryBackend } from '@pragmatic-tech-ai/pragmatic-platform-link'
+import { InternalApiRelayReply, InternalApiRoutes, InternalApiUnavailableError, type DiscoveryReply, type IDesktopDiscoveryBackend } from '@pragmatic-tech-ai/pragmatic-platform-link'
 import { AgentExchangeFront, AgentExchangeRateLimit, type IAgentExchangeRelay } from '../agent-exchange-front.js'
 import { EdgeHost } from '../edge-host.js'
 
@@ -26,18 +26,8 @@ class FakeConsole implements IAgentExchangeRelay
     }
 }
 
-class UnusedBackends implements IAgentChannelBackend, IDesktopDiscoveryBackend
+class UnusedBackends implements IDesktopDiscoveryBackend
 {
-    public Handle(): Promise<AgentChannelReply>
-    {
-        return Promise.reject(new Error('unused'))
-    }
-
-    public ServesConsole(): boolean
-    {
-        return false
-    }
-
     public Discover(): Promise<DiscoveryReply>
     {
         return Promise.reject(new Error('unused'))
@@ -52,7 +42,7 @@ class ExchangeFixture
     public static async Start(console: FakeConsole, logs: string[] = [], limit: AgentExchangeRateLimit = new AgentExchangeRateLimit()): Promise<EdgeHost>
     {
         const backends = new UnusedBackends()
-        const host = new EdgeHost(backends, backends, false, undefined, {}, new AgentExchangeFront(console, limit, line => logs.push(line)))
+        const host = new EdgeHost(backends, false, undefined, {}, new AgentExchangeFront(console, limit, line => logs.push(line)))
         await host.Listen(0, '127.0.0.1')
         return host
     }

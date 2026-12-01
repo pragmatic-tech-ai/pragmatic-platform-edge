@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { AgentChannelHost, type IAgentChannelBackend, type IDesktopDiscoveryBackend, DesktopDiscoveryEndpoint, PlaneHttp } from '@pragmatic-tech-ai/pragmatic-platform-link'
+import { type IDesktopDiscoveryBackend, DesktopDiscoveryEndpoint, PlaneHttp } from '@pragmatic-tech-ai/pragmatic-platform-link'
 import { AgentExchangeFront } from './agent-exchange-front.js'
 import { CustomerApiFront } from './customer-api-front.js'
 import { EdgeClientAddress } from './edge-client-address.js'
@@ -19,8 +19,8 @@ export interface EdgeHostOptions
 }
 
 /**
- * The edge's one public listener (behind Caddy): the agent channel (the v1 token routes and the signed exchange's
- * verbatim relay, AgentExchangeFront), desktop discovery, a liveness probe and, when configured, the customer API's
+ * The edge's one public listener (behind Caddy): the signed agent exchange's
+ * verbatim relay (AgentExchangeFront), desktop discovery, a liveness probe and, when configured, the customer API's
  * relay (CustomerApiFront), the Hosted hives' public service-account issuers (HiveIssuerFront) and the relay's tunnel upgrade (EdgeRelay), nothing else. It holds no state of its own besides the
  * throttles; every answer comes from the backends or the platform admin console.
  */
@@ -38,13 +38,11 @@ export class EdgeHost
     private static readonly ErrorEvent = 'error'
     private static readonly UpgradeEvent = 'upgrade'
 
-    private readonly channel: AgentChannelHost
     private readonly discovery: DesktopDiscoveryEndpoint
     private httpServer: HttpServer | undefined
 
-    public constructor(agent: IAgentChannelBackend, discovery: IDesktopDiscoveryBackend, private readonly trustedProxy: boolean, private readonly customer?: CustomerApiFront, private readonly options: EdgeHostOptions = {}, private readonly exchange?: AgentExchangeFront, private readonly issuer?: HiveIssuerFront, private readonly relay?: EdgeRelay)
+    public constructor(discovery: IDesktopDiscoveryBackend, private readonly trustedProxy: boolean, private readonly customer?: CustomerApiFront, private readonly options: EdgeHostOptions = {}, private readonly exchange?: AgentExchangeFront, private readonly issuer?: HiveIssuerFront, private readonly relay?: EdgeRelay)
     {
-        this.channel = new AgentChannelHost(agent)
         this.discovery = new DesktopDiscoveryEndpoint(discovery, DesktopDiscoveryEndpoint.NewThrottle())
     }
 
@@ -131,11 +129,6 @@ export class EdgeHost
         if (this.issuer !== undefined && HiveIssuerFront.Owns(url))
         {
             await this.issuer.Handle(req, res, EdgeClientAddress.Of(req, this.trustedProxy))
-            return
-        }
-        if (AgentChannelHost.IsChannelPath(url))
-        {
-            await this.channel.Serve(req, res)
             return
         }
         if (this.customer !== undefined && CustomerApiFront.Owns(url))

@@ -3,7 +3,7 @@ import { createServer, request, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterEach, describe, it } from 'node:test'
 import { InternalApiCredential } from '@pragmatic-tech-ai/pragmatic-component'
-import { InternalApiRelayReply, InternalApiUnavailableError, type AgentChannelReply, type DiscoveryReply, type IAgentChannelBackend, type IDesktopDiscoveryBackend } from '@pragmatic-tech-ai/pragmatic-platform-link'
+import { InternalApiRelayReply, InternalApiUnavailableError, type DiscoveryReply, type IDesktopDiscoveryBackend } from '@pragmatic-tech-ai/pragmatic-platform-link'
 import { AgentExchangeRateLimit } from '../agent-exchange-front.js'
 import { EdgeHost } from '../edge-host.js'
 import { HiveIssuerFront, type IHiveIssuerRelay } from '../hive-issuer-front.js'
@@ -46,18 +46,8 @@ class FakeConsole implements IHiveIssuerRelay
     }
 }
 
-class UnusedBackends implements IAgentChannelBackend, IDesktopDiscoveryBackend
+class UnusedBackends implements IDesktopDiscoveryBackend
 {
-    public Handle(): Promise<AgentChannelReply>
-    {
-        return Promise.reject(new Error('unused'))
-    }
-
-    public ServesConsole(): boolean
-    {
-        return false
-    }
-
     public Discover(): Promise<DiscoveryReply>
     {
         return Promise.reject(new Error('unused'))
@@ -72,7 +62,7 @@ class IssuerFixture
     public static async Start(front: HiveIssuerFront): Promise<EdgeHost>
     {
         const backends = new UnusedBackends()
-        const host = new EdgeHost(backends, backends, false, undefined, {}, undefined, front)
+        const host = new EdgeHost(backends, false, undefined, {}, undefined, front)
         await host.Listen(0, '127.0.0.1')
         return host
     }
@@ -257,7 +247,7 @@ describe('HiveIssuerFront', () =>
     it('without the front the paths are 404', async () =>
     {
         const backends = new UnusedBackends()
-        host = new EdgeHost(backends, backends, false)
+        host = new EdgeHost(backends, false)
         await host.Listen(0, '127.0.0.1')
         assert.equal((await F.Send(host, 'GET', F.KeysPath)).Status, 404)
     })

@@ -49,7 +49,7 @@ class EndpointWorld
     public async Start(): Promise<void>
     {
         const never = { Handle: () => Promise.reject(new Error('unused')) } as never
-        this.Host = new EdgeHost(never, never, false, undefined, {}, undefined, undefined, this.Relay)
+        this.Host = new EdgeHost(never, false, undefined, {}, undefined, undefined, this.Relay)
         await this.Host.Listen(0, '127.0.0.1')
         this.Port = this.Host.Address().port
         await this.Relay.Listen(0, '127.0.0.1')
@@ -210,7 +210,7 @@ describe('TunnelEndpoint', () =>
     it('without a relay the tunnel path is not an upgrade at all', async () =>
     {
         const never = { Handle: () => Promise.reject(new Error('unused')) } as never
-        const host = new EdgeHost(never, never, false)
+        const host = new EdgeHost(never, false)
         await host.Listen(0, '127.0.0.1')
         const ws = new WebSocket('ws://127.0.0.1:' + String(host.Address().port) + TunnelEndpoint.Path)
         const failed = await new Promise<boolean>(resolve =>

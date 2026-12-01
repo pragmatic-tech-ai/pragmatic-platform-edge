@@ -4,7 +4,7 @@ import { createServer, request, type IncomingHttpHeaders, type IncomingMessage, 
 import { connect, type AddressInfo } from 'node:net'
 import { afterEach, describe, it } from 'node:test'
 import { InternalApiCredential } from '@pragmatic-tech-ai/pragmatic-component'
-import type { AgentChannelReply, AgentChannelRequest, IAgentChannelBackend, DiscoveryReply, IDesktopDiscoveryBackend } from '@pragmatic-tech-ai/pragmatic-platform-link'
+import type { DiscoveryReply, IDesktopDiscoveryBackend } from '@pragmatic-tech-ai/pragmatic-platform-link'
 import { CustomerApiConsoleClient, type CustomerApiReply } from '../customer-api-console-client.js'
 import { CustomerApiFront, type ICustomerApiConsole } from '../customer-api-front.js'
 import { CustomerApiRateLimit } from '../customer-api-rate-limit.js'
@@ -13,19 +13,6 @@ import { EdgeHost, type EdgeHostOptions } from '../edge-host.js'
 
 type Reply = { status: number; body: unknown; headers: IncomingHttpHeaders }
 type Seen = { method: string; path: string; headers: IncomingHttpHeaders; body: string }
-
-class NoAgent implements IAgentChannelBackend
-{
-    public async Handle(_request: AgentChannelRequest): Promise<AgentChannelReply>
-    {
-        return { Status: 404, Body: { error: 'unknown' } }
-    }
-
-    public ServesConsole(): boolean
-    {
-        return false
-    }
-}
 
 class NoDiscovery implements IDesktopDiscoveryBackend
 {
@@ -165,7 +152,7 @@ class FrontFixture
         const url = options.adminUrl ?? await admin.Start()
         const relay = options.admin ?? new CustomerApiConsoleClient(url, FrontFixture.Credential, options.timeoutMs)
         const front = new CustomerApiFront(relay, options.limit ?? new CustomerApiRateLimit(), { BodyTimeoutMs: options.bodyTimeoutMs })
-        this.Host = new EdgeHost(new NoAgent(), new NoDiscovery(), options.trustedProxy ?? false, front, options.host)
+        this.Host = new EdgeHost(new NoDiscovery(), options.trustedProxy ?? false, front, options.host)
         await this.Host.Listen(0, FrontFixture.Loopback)
         return admin
     }
@@ -500,7 +487,7 @@ describe('CustomerApiFront', () =>
 
     it('without the customer-api setting the prefix is 404', async () =>
     {
-        fixture.Host = new EdgeHost(new NoAgent(), new NoDiscovery(), false)
+        fixture.Host = new EdgeHost(new NoDiscovery(), false)
         await fixture.Host.Listen(0, FrontFixture.Loopback)
         assert.equal((await fixture.Call()).status, 404)
     })

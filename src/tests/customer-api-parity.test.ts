@@ -5,7 +5,7 @@ import { CentralLoginSubject, CustomerCallAuthenticator } from '@pragmatic-tech-
 import type { ICentralLoginVerifier } from '@pragmatic-tech-ai/pragmatic-entitlements-contract'
 import { CreateTenantRequest, CustomerApiClient, CustomerApiError, CustomerApiLink, CustomerApiRoutes, CustomerErrorCode, CustomerErrorCodes, DomainVerification, DomainVerificationRequest, DomainVerificationState, EnrolmentStart, HiveHealth, HiveLevel, HiveView, LeaveHiveRequest, ListHivesRequest, EnvironmentRequest, RequestEnvironmentRequest, RequestedEnvironmentPurpose, ListTenantsRequest, NotEntitledReason, StartEnrolmentRequest, TenantView } from '@pragmatic-tech-ai/pragmatic-customer-api-contract'
 import type { ICustomerApiService } from '@pragmatic-tech-ai/pragmatic-customer-api-contract'
-import type { AgentChannelReply, IAgentChannelBackend, DiscoveryReply, IDesktopDiscoveryBackend } from '@pragmatic-tech-ai/pragmatic-platform-link'
+import type { DiscoveryReply, IDesktopDiscoveryBackend } from '@pragmatic-tech-ai/pragmatic-platform-link'
 import { CustomerApiConsoleClient } from '../customer-api-console-client.js'
 import { CustomerApiFront } from '../customer-api-front.js'
 import { CustomerApiRateLimit } from '../customer-api-rate-limit.js'
@@ -124,19 +124,6 @@ class RecordingService implements ICustomerApiService
     }
 }
 
-class NoAgent implements IAgentChannelBackend
-{
-    public async Handle(): Promise<AgentChannelReply>
-    {
-        return { Status: 404, Body: {} }
-    }
-
-    public ServesConsole(): boolean
-    {
-        return false
-    }
-}
-
 class NoDiscovery implements IDesktopDiscoveryBackend
 {
     public async Discover(): Promise<DiscoveryReply>
@@ -170,7 +157,7 @@ class RoundTripFixture
     public async ClientThroughEdge(limit: CustomerApiRateLimit = new CustomerApiRateLimit()): Promise<CustomerApiClient>
     {
         const front = new CustomerApiFront(new CustomerApiConsoleClient(Subjects.Loopback + String(this.admin.Address().port), this.Credential), limit)
-        const edge = new EdgeHost(new NoAgent(), new NoDiscovery(), false, front)
+        const edge = new EdgeHost(new NoDiscovery(), false, front)
         await edge.Listen(0, RoundTripFixture.Bind)
         this.edges.push(edge)
         return new CustomerApiClient(Subjects.Loopback + String(edge.Address().port))

@@ -3,7 +3,6 @@ import { isIP } from 'node:net'
 import { SigningPublicKey, SystemProtocolClock } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
 import { EdgeHost } from './edge-host.js'
 import { InternalApiClient, InternalApiLink } from '@pragmatic-tech-ai/pragmatic-platform-link'
-import { RemoteAgentChannelBackend } from './remote-agent-channel-backend.js'
 import { RemoteDesktopDiscoveryBackend } from './remote-desktop-discovery-backend.js'
 import { CustomerApiConsoleClient } from './customer-api-console-client.js'
 import { AgentExchangeFront } from './agent-exchange-front.js'
@@ -110,7 +109,7 @@ export class EdgeComposition
             : new CustomerApiFront(new CustomerApiConsoleClient(adminUrl, CustomerApiWire.Credential(customerSecretFile, E.CustomerApiSecretEnvVar)), new CustomerApiRateLimit())
         const relay = E.RelayOf(env, client)
         const registry = E.RegistryOf(env, client)
-        const host = new EdgeHost(new RemoteAgentChannelBackend(client), new RemoteDesktopDiscoveryBackend(client), trustedProxy, customer, {}, new AgentExchangeFront(client), new HiveIssuerFront(new InternalApiGetClient(adminUrl, InternalApiLink.Credential(secretFile))), relay?.Relay)
+        const host = new EdgeHost(new RemoteDesktopDiscoveryBackend(client), trustedProxy, customer, {}, new AgentExchangeFront(client), new HiveIssuerFront(new InternalApiGetClient(adminUrl, InternalApiLink.Credential(secretFile))), relay?.Relay)
         return { Host: host, Port: port, Bind: bind, TrustedProxy: trustedProxy, CustomerApi: customer !== undefined, Relay: relay, Registry: registry }
     }
 

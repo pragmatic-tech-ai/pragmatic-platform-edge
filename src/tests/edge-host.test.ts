@@ -1,27 +1,11 @@
 import { strict as assert } from 'node:assert'
 import { request } from 'node:http'
 import { afterEach, describe, it } from 'node:test'
-import type { AgentChannelReply, AgentChannelRequest, IAgentChannelBackend, DiscoveryReply, IDesktopDiscoveryBackend } from '@pragmatic-tech-ai/pragmatic-platform-link'
+import type { DiscoveryReply, IDesktopDiscoveryBackend } from '@pragmatic-tech-ai/pragmatic-platform-link'
 import { EdgeClientAddress } from '../edge-client-address.js'
 import { EdgeHost } from '../edge-host.js'
 
 type Reply = { status: number; body: unknown }
-
-class EchoAgent implements IAgentChannelBackend
-{
-    public readonly Seen: AgentChannelRequest[] = []
-
-    public async Handle(request: AgentChannelRequest): Promise<AgentChannelReply>
-    {
-        this.Seen.push(request)
-        return { Status: 200, Body: { version: '1.0.0', image: 'img:1' } }
-    }
-
-    public ServesConsole(): boolean
-    {
-        return true
-    }
-}
 
 class CountingDiscovery implements IDesktopDiscoveryBackend
 {
@@ -98,27 +82,34 @@ describe('EdgeHost', () =>
         host = undefined
     })
 
-    async function Start(trustedProxy: boolean): Promise<{ agent: EchoAgent, discovery: CountingDiscovery }>
+    async function Start(trustedProxy: boolean): Promise<{ discovery: CountingDiscovery }>
     {
-        const agent = new EchoAgent()
         const discovery = new CountingDiscovery()
-        host = new EdgeHost(agent, discovery, trustedProxy)
+        host = new EdgeHost(discovery, trustedProxy)
         await host.Listen(0, '127.0.0.1')
-        return { agent, discovery }
+        return { discovery }
     }
 
-    it('answers /healthz, the agent channel and discovery on one listener, 404 for anything else', async () =>
+    it('answers /healthz, and discovery on one listener, 404 for anything else', async () =>
     {
-        const { agent, discovery } = await Start(false)
+        const { discovery } = await Start(false)
         assert.deepEqual(await EdgeFixture.Send(host!, 'GET', '/healthz'), { status: 200, body: { ok: true } })
-        assert.deepEqual(await EdgeFixture.Send(host!, 'GET', '/agent/hives/h1/target', { authorization: 'Bearer tok' }), { status: 200, body: { version: '1.0.0', image: 'img:1' } })
-        assert.equal(agent.Seen[0]!.Token, 'tok')
         assert.equal((await EdgeFixture.Discover(host!)).status, 404)
         assert.equal(discovery.Calls, 1)
         for (const path of ['/', '/api/hives', '/api/session', '/internal/v1/agent', '/api/desktop/discover?x=1'])
         {
             assert.equal((await EdgeFixture.Send(host!, 'GET', path)).status, 404, path)
         }
+    })
+
+    it('the edge no longer serves the legacy agent channel', async () =>
+    {
+        await Start(false)
+        for (const path of ['/agent/hives/abc/target', '/agent/hives/abc/snapshot', '/agent/hives/abc/console'])
+        {
+            assert.equal((await EdgeFixture.Send(host!, 'GET', path, { authorization: 'Bearer tok' })).status, 404, path)
+        }
+        assert.equal((await EdgeFixture.Send(host!, 'GET', '/healthz')).status, 200)
     })
 
     it('without a trusted proxy, a spoofed X-Forwarded-For does not dodge the 10/min throttle', async () =>

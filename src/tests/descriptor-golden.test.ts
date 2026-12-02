@@ -18,7 +18,7 @@ class DescriptorGoldenFixture
     public static readonly Golden = join(DescriptorGoldenFixture.Here, 'fixtures', 'pragmatic-platform-edge.component.json')
     public static readonly PackageJson = join(DescriptorGoldenFixture.Here, '..', '..', 'package.json')
     /** The descriptor's content digest (D4: with the customer API relay option). */
-    public static readonly PinnedDigest = 'sha256:5ccdc8f10e70e2fda12f3a1a901f80713557b6d49b29919d7b1a2802e21c1f79'
+    public static readonly PinnedDigest = 'sha256:a47e64db8ea1cb30b9edc4b3d851a1f9a7387d3d91fb539acc8763e8ea4eca34'
     public static readonly Utf8 = 'utf8'
 
     public static PackageVersion(): string

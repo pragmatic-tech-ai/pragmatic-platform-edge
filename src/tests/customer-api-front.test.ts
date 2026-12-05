@@ -277,6 +277,16 @@ describe('CustomerApiFront', () =>
         assert.deepEqual(JSON.parse(seen.body), body)
     })
 
+    it('relays suggest-relayed-label (the relayed-subdomain label suggestion), not a 404', async () =>
+    {
+        const admin = await fixture.Start()
+        admin.Body = { Label: 'acme-main-7x2k' }
+        const reply = await fixture.Call('suggest-relayed-label', FrontFixture.Token, { ClientId: 'acme', TenantId: 'acme-main' })
+        assert.equal(reply.status, 200)
+        assert.deepEqual(reply.body, { Label: 'acme-main-7x2k' })
+        assert.equal(admin.Seen[0]?.path, '/internal/customer/v1/suggest-relayed-label')
+    })
+
     it('an unknown operation under the prefix is 404 and never reaches the admin', async () =>
     {
         const admin = await fixture.Start()

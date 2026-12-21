@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "component": "pragmatic-platform-edge",
-  "version": "0.1.10",
+  "version": "0.1.11",
   "options": [
     {
       "name": "core",

@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { AgentTunnel } from '../agent-tunnel.js'
+import { RelayDiagnostics } from '../relay-diagnostics.js'
 import { TunnelTable } from '../tunnel-table.js'
 import { FakeTunnelSocket } from './fake-tunnel-socket.js'
 
@@ -80,5 +81,16 @@ describe('TunnelTable', () =>
         world.Table.Admit(newer.Tunnel, [TableWorld.A])
         world.Table.Evict(TableWorld.A, older.Tunnel)
         assert.equal(world.Table.Route(TableWorld.A), newer.Tunnel, 'an evict naming the older tunnel does not drop the newer route')
+    })
+
+    it('records an evicted event so each heal is visible in the log', () =>
+    {
+        const log: string[] = []
+        const table = new TunnelTable(new RelayDiagnostics({ Log: line => log.push(line) }))
+        const socket = new FakeTunnelSocket()
+        const tunnel = new AgentTunnel(socket, [])
+        table.Admit(tunnel, [TableWorld.A])
+        table.Evict(TableWorld.A, tunnel)
+        assert.ok(log.some(line => line.includes('evicted') && line.includes('name=' + TableWorld.A)), log.join(' | '))
     })
 })

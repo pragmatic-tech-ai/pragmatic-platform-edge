@@ -43,7 +43,7 @@ class EndpointWorld
 
     public constructor(helloTimeoutMs = 2000, maxPending?: number)
     {
-        this.Relay = new EdgeRelay(this.Admin, { Endpoint: { HelloTimeoutMs: helloTimeoutMs, ...(maxPending === undefined ? {} : { MaxPending: maxPending }), HeartbeatMs: 60_000, Log: line => this.Log.push(line) }, Listener: { Log: line => this.Log.push(line) } })
+        this.Relay = new EdgeRelay(this.Admin, { Endpoint: { HelloTimeoutMs: helloTimeoutMs, ...(maxPending === undefined ? {} : { MaxPending: maxPending }), HeartbeatMs: 60_000 }, Diagnostics: { Log: line => this.Log.push(line) } })
     }
 
     public async Start(): Promise<void>

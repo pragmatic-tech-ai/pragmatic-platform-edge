@@ -2,6 +2,7 @@ import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { connect, type Socket } from 'node:net'
 import { AgentTunnel } from '../agent-tunnel.js'
+import { RelayDiagnostics, type RelayDiagnosticsOptions } from '../relay-diagnostics.js'
 import { SniRelayListener, type SniRelayOptions } from '../sni-relay-listener.js'
 import { TunnelTable } from '../tunnel-table.js'
 import { FakeTunnelSocket } from './fake-tunnel-socket.js'
@@ -16,12 +17,14 @@ class RelayWorld
     public readonly Socket = new FakeTunnelSocket()
     public readonly Tunnel = new AgentTunnel(this.Socket, [], { PollMs: 5 })
     public readonly Log: string[] = []
+    public readonly Diagnostics: RelayDiagnostics
     public Listener: SniRelayListener
 
-    public constructor(options: SniRelayOptions = {})
+    public constructor(options: SniRelayOptions = {}, diagnostics: RelayDiagnosticsOptions = {})
     {
         this.Table.Admit(this.Tunnel, [RelayWorld.Name])
-        this.Listener = new SniRelayListener(this.Table, { ...options, Log: line => this.Log.push(line) })
+        this.Diagnostics = new RelayDiagnostics({ ...diagnostics, Log: line => this.Log.push(line) })
+        this.Listener = new SniRelayListener(this.Table, this.Diagnostics, options)
     }
 
     public static Hello(name: string): Buffer
@@ -157,20 +160,21 @@ describe('SniRelayListener', () =>
     it('a flood of unserved connections writes a bounded number of log lines, then says how many it left out', async () =>
     {
         let now = 1_000_000
-        const world = new RelayWorld({ Now: () => now })
+        const total = RelayDiagnostics.DefaultLogLinesPerWindow + 20
+        const world = new RelayWorld({}, { Now: () => now })
         const port = await world.Start()
-        for (let index = 0; index < 60; index += 1)
+        for (let index = 0; index < total; index += 1)
         {
             const client = RelayWorld.Client(port)
             client.write(RelayWorld.Hello(RelayWorld.Unserved))
             await RelayWorld.Closed(client)
         }
-        assert.equal(world.Log.length, SniRelayListener.LogLinesPerWindow, 'one window: at most 20 lines')
-        now += SniRelayListener.LogWindowMs
+        assert.equal(world.Log.length, RelayDiagnostics.DefaultLogLinesPerWindow, 'one window: at most the per-window cap')
+        now += RelayDiagnostics.DefaultLogWindowMs
         const client = RelayWorld.Client(port)
         client.write(RelayWorld.Hello(RelayWorld.Unserved))
         await RelayWorld.Closed(client)
-        assert.ok(world.Log.some(line => line.includes('lines suppressed: 40')), world.Log.slice(-3).join(' | '))
+        assert.ok(world.Log.some(line => line.includes('suppressed count=20')), world.Log.slice(-3).join(' | '))
         await world.Listener.Close()
     })
 

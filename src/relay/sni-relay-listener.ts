@@ -1,6 +1,7 @@
 import { createServer, type AddressInfo, type Server, type Socket } from 'node:net'
 import { ClientHelloRefusal, ClientHelloSni } from './client-hello-sni.js'
 import type { TunnelStream } from './agent-tunnel.js'
+import { RelayDiagnostics, RelayEvent } from './relay-diagnostics.js'
 import type { TunnelTable } from './tunnel-table.js'
 
 export interface SniRelayOptions
@@ -13,17 +14,14 @@ export interface SniRelayOptions
     MaxConnections?: number
     /** A connection with no bytes either way for this long is closed (default 10 minutes). */
     IdleTimeoutMs?: number
-    /** Where the one-line, payload-free records go (default stderr). */
-    Log?: (line: string) => void
-    /** The clock for the log's sampling window (tests). */
-    Now?: () => number
 }
 
 /**
  * The edge's TLS-passthrough relay (Caddy's layer-4 route sends `*.hives.pragmatic-tech.ai` here as raw TCP): reads
  * only the ClientHello's SNI, opens a stream on the tunnel serving that name and pipes the connection through it, the
  * ClientHello included. It terminates no TLS and holds no key. A connection for a name no tunnel serves, or one that
- * sends no usable ClientHello in time, gets a TCP reset. It logs the name and the outcome, never a byte of the stream.
+ * sends no usable ClientHello in time, gets a TCP reset. Each outcome is reported to the diagnostics (the name and the
+ * tunnel it routed to, never a byte of the stream); the diagnostics caps the line rate so a flood cannot drown the log.
  */
 export class SniRelayListener
 {
@@ -33,28 +31,16 @@ export class SniRelayListener
     /** When the relay is this full, a client has only `CrowdedHelloTimeoutMs` to send its ClientHello (slow clients cannot hold the cap). */
     public static readonly CrowdedShare = 0.75
     public static readonly CrowdedHelloTimeoutMs = 2000
-    /** At most this many log lines per window; the rest are counted and summarised (an unauthenticated client cannot flood the log). */
-    public static readonly LogLinesPerWindow = 20
-    public static readonly LogWindowMs = 10_000
     private static readonly ErrorEvent = 'error'
     private static readonly CloseEvent = 'close'
     private static readonly TimeoutEvent = 'timeout'
     private static readonly NotListeningMessage = 'SniRelayListener is not listening'
-    private static readonly LogPrefix = '[relay] '
-    private static readonly ServedLine = 'served '
-    private static readonly UnservedLine = 'unserved '
-    private static readonly RefusedLine = 'refused hello: '
-    private static readonly FailedLine = 'stream failed for '
     private static readonly UnknownReason = 'error'
-    private static readonly SuppressedLine = 'lines suppressed: '
 
     private server: Server | undefined
-    private logWindowStart = 0
-    private logWindowLines = 0
-    private suppressed = 0
     private readonly sockets = new Set<Socket>()
 
-    public constructor(private readonly table: TunnelTable, private readonly options: SniRelayOptions = {})
+    public constructor(private readonly table: TunnelTable, private readonly diagnostics: RelayDiagnostics = new RelayDiagnostics(), private readonly options: SniRelayOptions = {})
     {
     }
 
@@ -115,25 +101,26 @@ export class SniRelayListener
         }
         catch (error)
         {
-            this.Record(S.RefusedLine + (error instanceof ClientHelloRefusal ? error.Reason : S.UnknownReason))
+            this.diagnostics.Record(RelayEvent.HelloRefused, { Reason: error instanceof ClientHelloRefusal ? error.Reason : S.UnknownReason })
             socket.resetAndDestroy()
             return
         }
         const tunnel = this.table.Route(name)
         if (tunnel === undefined)
         {
-            this.Record(S.UnservedLine + name)
+            this.diagnostics.Record(RelayEvent.Unserved, { Name: name })
             socket.resetAndDestroy()
             return
         }
+        const id = this.diagnostics.IdOf(tunnel)
         let stream: TunnelStream
         try
         {
             stream = await tunnel.OpenStream(name)
         }
-        catch
+        catch (error)
         {
-            this.Record(S.FailedLine + name)
+            this.diagnostics.Record(RelayEvent.StreamFailed, { Name: name, Tunnel: id, Reason: error instanceof Error ? error.message : S.UnknownReason })
             socket.resetAndDestroy()
             return
         }
@@ -142,7 +129,7 @@ export class SniRelayListener
             stream.destroy()
             return
         }
-        this.Record(S.ServedLine + name)
+        this.diagnostics.Record(RelayEvent.Served, { Name: name, Tunnel: id })
         this.Pipe(socket, stream, buffered)
     }
 
@@ -167,41 +154,5 @@ export class SniRelayListener
         const configured = this.options.HelloTimeoutMs ?? ClientHelloSni.DefaultTimeoutMs
         const crowded = this.sockets.size >= (this.options.MaxConnections ?? S.DefaultMaxConnections) * S.CrowdedShare
         return crowded ? Math.min(configured, S.CrowdedHelloTimeoutMs) : configured
-    }
-
-    private Record(line: string): void
-    {
-        const S = SniRelayListener
-        const now = (this.options.Now ?? Date.now)()
-        if (now - this.logWindowStart >= S.LogWindowMs)
-        {
-            this.logWindowStart = now
-            this.logWindowLines = 0
-        }
-        if (this.logWindowLines >= S.LogLinesPerWindow)
-        {
-            this.suppressed += 1
-            return
-        }
-        if (this.suppressed > 0 && this.logWindowLines === 0)
-        {
-            this.Write(S.SuppressedLine + String(this.suppressed))
-            this.suppressed = 0
-        }
-        this.logWindowLines += 1
-        this.Write(line)
-    }
-
-    private Write(line: string): void
-    {
-        const log = this.options.Log
-        if (log === undefined)
-        {
-            console.error(SniRelayListener.LogPrefix + line)
-        }
-        else
-        {
-            log(SniRelayListener.LogPrefix + line)
-        }
     }
 }

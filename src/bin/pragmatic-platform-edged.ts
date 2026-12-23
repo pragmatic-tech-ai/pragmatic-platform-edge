@@ -15,6 +15,8 @@ export class PlatformEdgeBin
     private static readonly RegistryPrefix = 'Image proxy listening on '
     private static readonly TrustedProxySuffix = ' (client addresses from the trusted proxy)'
     private static readonly FailurePrefix = 'pragmatic-platform-edged: '
+    /** On this signal the relay dumps its record ring and a fresh route-table snapshot: `podman kill --signal USR2 pedge`. */
+    private static readonly DumpSignal: NodeJS.Signals = 'SIGUSR2'
 
     /** Composes the edge from the environment, listens, and installs the signal shutdown. */
     public static async Start(env: NodeJS.ProcessEnv = process.env): Promise<void>
@@ -28,6 +30,8 @@ export class PlatformEdgeBin
         console.log(E.ListeningPrefix + edge.Bind + E.PortSeparator + String(edge.Port) + (edge.TrustedProxy ? E.TrustedProxySuffix : ''))
         if (edge.Relay !== undefined)
         {
+            const relay = edge.Relay.Relay
+            process.on(E.DumpSignal, () => relay.DumpNow())
             console.log(E.RelayPrefix + edge.Relay.Bind + E.PortSeparator + String(edge.Relay.Port))
         }
         if (edge.Registry !== undefined)

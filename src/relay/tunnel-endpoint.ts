@@ -5,6 +5,7 @@ import type { InternalApiRelayReply } from '@pragmatic-tech-ai/pragmatic-platfor
 import { WebSocketServer, type WebSocket } from 'ws'
 import { AgentExchangeRateLimit } from '../agent-exchange-front.js'
 import { AgentTunnel } from './agent-tunnel.js'
+import { RelayDiagnostics, RelayEvent } from './relay-diagnostics.js'
 import type { TunnelTable } from './tunnel-table.js'
 import { WsTunnelSocket } from './ws-tunnel-socket.js'
 
@@ -24,7 +25,6 @@ export interface TunnelEndpointOptions
     HeartbeatMs?: number
     /** Tunnels admitted at once (default 4096). */
     MaxTunnels?: number
-    Log?: (line: string) => void
 }
 
 /**
@@ -55,11 +55,6 @@ export class TunnelEndpoint
     private static readonly PongEvent = 'pong'
     private static readonly ErrorEvent = 'error'
     private static readonly Refused503 = 'HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n'
-    private static readonly LogPrefix = '[tunnel] '
-    private static readonly AdmittedLine = 'admitted '
-    private static readonly RefusedLine = 'refused a tunnel hello'
-    private static readonly UnavailableLine = 'the console could not answer a tunnel hello'
-    private static readonly TimeoutLine = 'no tunnel hello in time'
 
     private readonly server = new WebSocketServer({ noServer: true, maxPayload: TunnelEndpoint.HelloMaxBytes + 4 })
     private readonly tunnels = new Set<AgentTunnel>()
@@ -69,7 +64,8 @@ export class TunnelEndpoint
         private readonly table: TunnelTable,
         private readonly admin: ITunnelAdmitRelay,
         private readonly limit: AgentExchangeRateLimit = new AgentExchangeRateLimit(),
-        private readonly options: TunnelEndpointOptions = {})
+        private readonly options: TunnelEndpointOptions = {},
+        private readonly diagnostics: RelayDiagnostics = new RelayDiagnostics())
     {
     }
 
@@ -133,7 +129,7 @@ export class TunnelEndpoint
         const hello = await this.FirstMessage(ws)
         if (hello === undefined)
         {
-            this.Record(T.TimeoutLine)
+            this.diagnostics.Record(RelayEvent.HelloTimeout)
             ws.close(T.PolicyViolation)
             return
         }
@@ -144,7 +140,7 @@ export class TunnelEndpoint
             const ready = reply.Status === T.StatusOk ? TunnelFrames.Decode(reply.Body.toString()) : undefined
             if (!(ready instanceof TunnelReady) || ready.Names.length === 0)
             {
-                this.Record(T.RefusedLine)
+                this.diagnostics.Record(RelayEvent.TunnelRefused, { Reason: String(reply.Status) })
                 ws.close(T.PolicyViolation)
                 return
             }
@@ -152,7 +148,7 @@ export class TunnelEndpoint
         }
         catch
         {
-            this.Record(T.UnavailableLine)
+            this.diagnostics.Record(RelayEvent.ConsoleUnavailable)
             ws.close(T.TryAgainLater)
             return
         }
@@ -165,21 +161,21 @@ export class TunnelEndpoint
 
     private Join(ws: WebSocket, names: readonly string[]): void
     {
-        const T = TunnelEndpoint
         const tunnel = new AgentTunnel(new WsTunnelSocket(ws), [])
+        const id = this.diagnostics.IdOf(tunnel)
         this.tunnels.add(tunnel)
-        const heartbeat = this.Heartbeat(ws)
+        const heartbeat = this.Heartbeat(ws, id)
         tunnel.OnClosed(() =>
         {
             clearInterval(heartbeat)
             this.tunnels.delete(tunnel)
+            this.diagnostics.Record(RelayEvent.TunnelClosed, { Tunnel: id })
         })
         this.table.Admit(tunnel, names)
-        this.Record(T.AdmittedLine + String(names.length) + ' names')
     }
 
-    /** Pings every interval; a socket that did not answer the previous ping is terminated. */
-    private Heartbeat(ws: WebSocket): NodeJS.Timeout
+    /** Pings every interval; a socket that did not answer the previous ping is terminated and reported. */
+    private Heartbeat(ws: WebSocket, id: string): NodeJS.Timeout
     {
         const T = TunnelEndpoint
         let alive = true
@@ -191,6 +187,7 @@ export class TunnelEndpoint
         {
             if (!alive)
             {
+                this.diagnostics.Record(RelayEvent.HeartbeatLost, { Tunnel: id })
                 ws.terminate()
                 return
             }
@@ -224,18 +221,5 @@ export class TunnelEndpoint
             ws.on(T.MessageEvent, onMessage)
             ws.on(T.CloseEvent, onClose)
         })
-    }
-
-    private Record(line: string): void
-    {
-        const log = this.options.Log
-        if (log === undefined)
-        {
-            console.error(TunnelEndpoint.LogPrefix + line)
-        }
-        else
-        {
-            log(TunnelEndpoint.LogPrefix + line)
-        }
     }
 }

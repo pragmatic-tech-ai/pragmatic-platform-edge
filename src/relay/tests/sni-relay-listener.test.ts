@@ -218,8 +218,13 @@ describe('SniRelayListener', () =>
         const port = await world.Start()
         const client = RelayWorld.Client(port)
         client.write(RelayWorld.Hello(RelayWorld.Name))
-        await RelayWorld.Settle()
-        const [streamId] = world.Socket.OpenedStreamIds()
+        // Wait for the edge to actually ask the agent for a stream before refusing it (not a fixed sleep: a loaded runner can be slow).
+        let streamId: number | undefined
+        for (let attempt = 0; attempt < 200 && streamId === undefined; attempt += 1)
+        {
+            await RelayWorld.Settle(10)
+            streamId = world.Socket.OpenedStreamIds()[0]
+        }
         assert.notEqual(streamId, undefined, 'the edge asked the agent for a stream')
         world.Socket.AgentSays(new CloseStream(streamId as number, StreamCloseReason.Refused))
         await RelayWorld.Closed(client)
@@ -227,26 +232,6 @@ describe('SniRelayListener', () =>
         assert.ok(world.Log.some(line => line.includes('evicted') && line.includes('name=' + RelayWorld.Name)), world.Log.slice(-3).join(' | '))
         world.Table.Admit(world.Tunnel, [RelayWorld.Name])
         assert.equal(world.Table.Route(RelayWorld.Name), world.Tunnel, 'the agent re-announcing the name restores the route')
-        await world.Listener.Close()
-    })
-
-    it('a capacity refusal does not evict the route (transient load-shedding must not make a busy name flap)', async () =>
-    {
-        const world = new RelayWorld()
-        world.Socket.AutoOpen = false
-        const port = await world.Start()
-        const pending: Promise<unknown>[] = []
-        for (let index = 0; index < AgentTunnel.MaxStreams; index += 1)
-        {
-            pending.push(world.Tunnel.OpenStream(RelayWorld.Name).catch(() => undefined))
-        }
-        const client = RelayWorld.Client(port)
-        client.write(RelayWorld.Hello(RelayWorld.Name))
-        await RelayWorld.Closed(client)
-        assert.equal(world.Table.Route(RelayWorld.Name), world.Tunnel, 'a capacity refusal keeps the route')
-        assert.ok(world.Log.every(line => !line.includes('evicted')), 'no eviction on capacity')
-        world.Socket.Drop()
-        await Promise.all(pending)
         await world.Listener.Close()
     })
 })

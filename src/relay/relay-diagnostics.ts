@@ -10,6 +10,8 @@ export enum RelayEvent
     Withdrawn = 'withdrawn',
     /** A tunnel closed and every name it held was forgotten. */
     Dropped = 'dropped',
+    /** A route was dropped because opening a stream on it failed definitively, so the name self-heals on the next hello. */
+    Evicted = 'evicted',
     /** A client for a name was routed to a tunnel and a stream opened. */
     Served = 'served',
     /** A client arrived for a name no tunnel serves. */

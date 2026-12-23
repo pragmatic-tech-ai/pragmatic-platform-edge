@@ -58,4 +58,27 @@ describe('TunnelTable', () =>
         assert.equal(world.Table.Route(TableWorld.A), second.Tunnel)
         assert.deepEqual(world.Table.Tunnels(), [second.Tunnel])
     })
+
+    it('evicts a route so the name is unserved, and the agent re-admitting it restores the route', () =>
+    {
+        const world = new TableWorld()
+        const first = world.Tunnel()
+        world.Table.Admit(first.Tunnel, [TableWorld.A, TableWorld.AIdp])
+        world.Table.Evict(TableWorld.A, first.Tunnel)
+        assert.equal(world.Table.Route(TableWorld.A), undefined, 'the evicted name is unserved')
+        assert.equal(world.Table.Route(TableWorld.AIdp), first.Tunnel, 'only the named route is evicted')
+        world.Table.Admit(first.Tunnel, [TableWorld.A])
+        assert.equal(world.Table.Route(TableWorld.A), first.Tunnel, 'the next hello re-admits the name')
+    })
+
+    it('evicts only while the route still points at that tunnel (a newer tunnel keeps the name)', () =>
+    {
+        const world = new TableWorld()
+        const older = world.Tunnel()
+        const newer = world.Tunnel()
+        world.Table.Admit(older.Tunnel, [TableWorld.A])
+        world.Table.Admit(newer.Tunnel, [TableWorld.A])
+        world.Table.Evict(TableWorld.A, older.Tunnel)
+        assert.equal(world.Table.Route(TableWorld.A), newer.Tunnel, 'an evict naming the older tunnel does not drop the newer route')
+    })
 })

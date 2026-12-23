@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { connect, type Socket } from 'node:net'
+import { CloseStream, StreamCloseReason } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
 import { AgentTunnel } from '../agent-tunnel.js'
 import { RelayDiagnostics, type RelayDiagnosticsOptions } from '../relay-diagnostics.js'
 import { SniRelayListener, type SniRelayOptions } from '../sni-relay-listener.js'
@@ -207,6 +208,45 @@ describe('SniRelayListener', () =>
         await RelayWorld.Settle()
         assert.ok(world.Log.length > 0)
         assert.ok(world.Log.every(line => !line.includes('SECRET') && line.length < 200))
+        await world.Listener.Close()
+    })
+
+    it('evicts the route when the agent refuses a stream, so the name self-heals on the next hello', async () =>
+    {
+        const world = new RelayWorld()
+        world.Socket.AutoOpen = false
+        const port = await world.Start()
+        const client = RelayWorld.Client(port)
+        client.write(RelayWorld.Hello(RelayWorld.Name))
+        await RelayWorld.Settle()
+        const [streamId] = world.Socket.OpenedStreamIds()
+        assert.notEqual(streamId, undefined, 'the edge asked the agent for a stream')
+        world.Socket.AgentSays(new CloseStream(streamId as number, StreamCloseReason.Refused))
+        await RelayWorld.Closed(client)
+        assert.equal(world.Table.Route(RelayWorld.Name), undefined, 'the stranded route is evicted')
+        assert.ok(world.Log.some(line => line.includes('evicted') && line.includes('name=' + RelayWorld.Name)), world.Log.slice(-3).join(' | '))
+        world.Table.Admit(world.Tunnel, [RelayWorld.Name])
+        assert.equal(world.Table.Route(RelayWorld.Name), world.Tunnel, 'the agent re-announcing the name restores the route')
+        await world.Listener.Close()
+    })
+
+    it('a capacity refusal does not evict the route (transient load-shedding must not make a busy name flap)', async () =>
+    {
+        const world = new RelayWorld()
+        world.Socket.AutoOpen = false
+        const port = await world.Start()
+        const pending: Promise<unknown>[] = []
+        for (let index = 0; index < AgentTunnel.MaxStreams; index += 1)
+        {
+            pending.push(world.Tunnel.OpenStream(RelayWorld.Name).catch(() => undefined))
+        }
+        const client = RelayWorld.Client(port)
+        client.write(RelayWorld.Hello(RelayWorld.Name))
+        await RelayWorld.Closed(client)
+        assert.equal(world.Table.Route(RelayWorld.Name), world.Tunnel, 'a capacity refusal keeps the route')
+        assert.ok(world.Log.every(line => !line.includes('evicted')), 'no eviction on capacity')
+        world.Socket.Drop()
+        await Promise.all(pending)
         await world.Listener.Close()
     })
 })

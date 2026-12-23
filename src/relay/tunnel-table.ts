@@ -41,6 +41,23 @@ export class TunnelTable
         return tunnel !== undefined && tunnel.Serves(name) ? tunnel : undefined
     }
 
+    /**
+     * Evicts the route for `name` — but only while it still points at `tunnel` — because a stream could not be opened on
+     * that tunnel for a definitive reason (the tunnel is gone, draining, or no longer serves the name). The name becomes
+     * unserved (the client gets a reset and retries), and the agent's next hello re-admits it on its live session; a
+     * route a newer tunnel has already taken over is left untouched. This heals a stranded route on its first use,
+     * turning a silent wedge into a self-heal, without ever touching an in-flight stream.
+     */
+    public Evict(name: string, tunnel: AgentTunnel): void
+    {
+        if (this.routes.get(name) !== tunnel)
+        {
+            return
+        }
+        this.routes.delete(name)
+        this.diagnostics.Record(RelayEvent.Evicted, { Tunnel: this.diagnostics.IdOf(tunnel), Name: name }, false)
+    }
+
     /** Forgets every name `tunnel` served. */
     public Drop(tunnel: AgentTunnel): void
     {

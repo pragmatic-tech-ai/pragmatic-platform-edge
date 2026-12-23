@@ -1,12 +1,16 @@
-import { describe, it } from 'node:test'
+import { afterEach, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { connect, type Socket } from 'node:net'
+import { CloseStream, StreamCloseReason } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
 import { AgentTunnel } from '../agent-tunnel.js'
 import { RelayDiagnostics, type RelayDiagnosticsOptions } from '../relay-diagnostics.js'
 import { SniRelayListener, type SniRelayOptions } from '../sni-relay-listener.js'
 import { TunnelTable } from '../tunnel-table.js'
 import { FakeTunnelSocket } from './fake-tunnel-socket.js'
 import { HelloFixtures } from './hello-fixtures.js'
+
+/** Every listener a test opens, closed in afterEach so a failing assertion can never leak its TCP server and hang the test runner. */
+const openListeners: SniRelayListener[] = []
 
 class RelayWorld
 {
@@ -25,6 +29,7 @@ class RelayWorld
         this.Table.Admit(this.Tunnel, [RelayWorld.Name])
         this.Diagnostics = new RelayDiagnostics({ ...diagnostics, Log: line => this.Log.push(line) })
         this.Listener = new SniRelayListener(this.Table, this.Diagnostics, options)
+        openListeners.push(this.Listener)
     }
 
     public static Hello(name: string): Buffer
@@ -65,6 +70,15 @@ class RelayWorld
 
 describe('SniRelayListener', () =>
 {
+    // A listener holds a TCP server; if a test fails before its own Close(), node:test would never exit. Close every one here.
+    afterEach(async () =>
+    {
+        while (openListeners.length > 0)
+        {
+            await openListeners.pop()?.Close()
+        }
+    })
+
     it('a connection for an admitted name is piped byte-for-byte through a stream, the first bytes included', async () =>
     {
         const world = new RelayWorld()
@@ -207,6 +221,29 @@ describe('SniRelayListener', () =>
         await RelayWorld.Settle()
         assert.ok(world.Log.length > 0)
         assert.ok(world.Log.every(line => !line.includes('SECRET') && line.length < 200))
+        await world.Listener.Close()
+    })
+
+    it('evicts the route when the agent refuses a stream, so the name self-heals on the next hello', async () =>
+    {
+        const world = new RelayWorld()
+        world.Socket.AutoOpen = false
+        const port = await world.Start()
+        const client = RelayWorld.Client(port)
+        client.write(RelayWorld.Hello(RelayWorld.Name))
+        // Wait for the edge to actually ask the agent for a stream before refusing it (not a fixed sleep: a loaded runner can be slow).
+        let streamId: number | undefined
+        for (let attempt = 0; attempt < 200 && streamId === undefined; attempt += 1)
+        {
+            await RelayWorld.Settle(10)
+            streamId = world.Socket.OpenedStreamIds()[0]
+        }
+        assert.notEqual(streamId, undefined, 'the edge asked the agent for a stream')
+        world.Socket.AgentSays(new CloseStream(streamId as number, StreamCloseReason.Refused))
+        await RelayWorld.Closed(client)
+        assert.equal(world.Table.Route(RelayWorld.Name), undefined, 'the stranded route is evicted')
+        world.Table.Admit(world.Tunnel, [RelayWorld.Name])
+        assert.equal(world.Table.Route(RelayWorld.Name), world.Tunnel, 'the agent re-announcing the name restores the route')
         await world.Listener.Close()
     })
 })

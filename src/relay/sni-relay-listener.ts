@@ -1,6 +1,7 @@
 import { createServer, type AddressInfo, type Server, type Socket } from 'node:net'
+import { StreamCloseReason } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
 import { ClientHelloRefusal, ClientHelloSni } from './client-hello-sni.js'
-import type { TunnelStream } from './agent-tunnel.js'
+import { StreamRefusedError, TunnelLostError, type TunnelStream } from './agent-tunnel.js'
 import { RelayDiagnostics, RelayEvent } from './relay-diagnostics.js'
 import type { TunnelTable } from './tunnel-table.js'
 
@@ -36,6 +37,13 @@ export class SniRelayListener
     private static readonly TimeoutEvent = 'timeout'
     private static readonly NotListeningMessage = 'SniRelayListener is not listening'
     private static readonly UnknownReason = 'error'
+    /** Stream-open refusals that mean the route can no longer carry the name, so it is evicted (Capacity is left out: it is
+     *  transient load-shedding, not a dead route, and evicting on it would make a busy route flap). */
+    private static readonly DefinitiveRefusals: ReadonlySet<StreamCloseReason> = new Set([
+        StreamCloseReason.Idle,
+        StreamCloseReason.UnknownName,
+        StreamCloseReason.Refused,
+    ])
 
     private server: Server | undefined
     private readonly sockets = new Set<Socket>()
@@ -121,6 +129,10 @@ export class SniRelayListener
         catch (error)
         {
             this.diagnostics.Record(RelayEvent.StreamFailed, { Name: name, Tunnel: id, Reason: error instanceof Error ? error.message : S.UnknownReason })
+            if (S.IsDefinitiveFailure(error))
+            {
+                this.table.Evict(name, tunnel)
+            }
             socket.resetAndDestroy()
             return
         }
@@ -145,6 +157,21 @@ export class SniRelayListener
         socket.pipe(stream)
         stream.pipe(socket)
         socket.resume()
+    }
+
+    /**
+     * Whether a stream-open failure means the route can no longer carry the name, so the route is evicted and the name
+     * self-heals on the agent's next hello. Definitive: the tunnel was lost, or the agent refused because it is draining
+     * (`Refused`), did not answer (`Idle`), or no longer announces the name (`UnknownName`). A `Capacity` refusal is
+     * transient load-shedding and keeps the route.
+     */
+    private static IsDefinitiveFailure(error: unknown): boolean
+    {
+        if (error instanceof TunnelLostError)
+        {
+            return true
+        }
+        return error instanceof StreamRefusedError && SniRelayListener.DefinitiveRefusals.has(error.Reason)
     }
 
     /** The time a client has for its ClientHello: the configured one, or a short one while the relay is nearly full. */

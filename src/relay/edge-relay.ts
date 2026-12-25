@@ -1,7 +1,7 @@
 import type { IncomingMessage } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import type { Duplex } from 'node:stream'
-import { RelayDiagnostics, type RelayDiagnosticsOptions, type RelaySnapshot } from './relay-diagnostics.js'
+import { RelayDiagnostics, type RelayDiagnosticsOptions, type RelayRecord, type RelaySnapshot } from './relay-diagnostics.js'
 import { SniRelayListener, type SniRelayOptions } from './sni-relay-listener.js'
 import { TunnelEndpoint, type ITunnelAdmitRelay, type TunnelEndpointOptions } from './tunnel-endpoint.js'
 import { TunnelTable } from './tunnel-table.js'
@@ -59,6 +59,12 @@ export class EdgeRelay
     public Snapshot(): RelaySnapshot
     {
         return this.Table.Snapshot()
+    }
+
+    /** Every record still in the flight recorder's ring, oldest first (the run-up to a wedge), for an on-demand read. */
+    public Recent(): readonly RelayRecord[]
+    {
+        return this.Diagnostics.Recent()
     }
 
     /** Writes the in-memory record ring and a fresh snapshot to the log, bypassing the line cap. */

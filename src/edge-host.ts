@@ -5,6 +5,7 @@ import { AgentExchangeFront } from './agent-exchange-front.js'
 import { CustomerApiFront } from './customer-api-front.js'
 import { EdgeClientAddress } from './edge-client-address.js'
 import { HiveIssuerFront } from './hive-issuer-front.js'
+import { RelayDiagnosticsFront } from './relay-diagnostics-front.js'
 import type { EdgeRelay } from './relay/edge-relay.js'
 
 /** The listener's request deadlines (Node's own defaults let a slow client hold a connection for five minutes). */
@@ -41,7 +42,7 @@ export class EdgeHost
     private readonly discovery: DesktopDiscoveryEndpoint
     private httpServer: HttpServer | undefined
 
-    public constructor(discovery: IDesktopDiscoveryBackend, private readonly trustedProxy: boolean, private readonly customer?: CustomerApiFront, private readonly options: EdgeHostOptions = {}, private readonly exchange?: AgentExchangeFront, private readonly issuer?: HiveIssuerFront, private readonly relay?: EdgeRelay)
+    public constructor(discovery: IDesktopDiscoveryBackend, private readonly trustedProxy: boolean, private readonly customer?: CustomerApiFront, private readonly options: EdgeHostOptions = {}, private readonly exchange?: AgentExchangeFront, private readonly issuer?: HiveIssuerFront, private readonly relay?: EdgeRelay, private readonly relayDiagnostics?: RelayDiagnosticsFront)
     {
         this.discovery = new DesktopDiscoveryEndpoint(discovery, DesktopDiscoveryEndpoint.NewThrottle())
     }
@@ -129,6 +130,11 @@ export class EdgeHost
         if (this.issuer !== undefined && HiveIssuerFront.Owns(url))
         {
             await this.issuer.Handle(req, res, EdgeClientAddress.Of(req, this.trustedProxy))
+            return
+        }
+        if (this.relayDiagnostics !== undefined && RelayDiagnosticsFront.Owns(url))
+        {
+            this.relayDiagnostics.Handle(req, res)
             return
         }
         if (this.customer !== undefined && CustomerApiFront.Owns(url))

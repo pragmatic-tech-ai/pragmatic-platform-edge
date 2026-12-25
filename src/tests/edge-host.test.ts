@@ -2,8 +2,11 @@ import { strict as assert } from 'node:assert'
 import { request } from 'node:http'
 import { afterEach, describe, it } from 'node:test'
 import type { DiscoveryReply, IDesktopDiscoveryBackend } from '@pragmatic-tech-ai/pragmatic-platform-link'
+import { InternalApiCredential } from '@pragmatic-tech-ai/pragmatic-component'
 import { EdgeClientAddress } from '../edge-client-address.js'
 import { EdgeHost } from '../edge-host.js'
+import { RelayDiagnosticsFront, type IRelayDiagnosticsSource } from '../relay-diagnostics-front.js'
+import { RelayEvent } from '../relay/relay-diagnostics.js'
 
 type Reply = { status: number; body: unknown }
 
@@ -100,6 +103,28 @@ describe('EdgeHost', () =>
         {
             assert.equal((await EdgeFixture.Send(host!, 'GET', path)).status, 404, path)
         }
+    })
+
+    it('serves the relay diagnostics read under the internal bearer when a diagnostics front is wired', async () =>
+    {
+        const credential = InternalApiCredential.FromSecret(Buffer.alloc(32, 3))
+        const source: IRelayDiagnosticsSource = {
+            Snapshot: () => ({ At: 1, Tunnels: [], Routes: {} }),
+            Recent: () => [{ Seq: 1, At: 1, Event: RelayEvent.Snapshot }],
+        }
+        const discovery = new CountingDiscovery()
+        host = new EdgeHost(discovery, false, undefined, {}, undefined, undefined, undefined, new RelayDiagnosticsFront(credential, source))
+        await host.Listen(0, '127.0.0.1')
+        assert.equal((await EdgeFixture.Send(host, 'GET', RelayDiagnosticsFront.Path)).status, 401)
+        const ok = await EdgeFixture.Send(host, 'GET', RelayDiagnosticsFront.Path, { authorization: credential.AuthorizationValue() })
+        assert.equal(ok.status, 200)
+        assert.deepEqual((ok.body as { Recent: unknown[] }).Recent.length, 1)
+    })
+
+    it('without a diagnostics front, the relay diagnostics path is 404', async () =>
+    {
+        await Start(false)
+        assert.equal((await EdgeFixture.Send(host!, 'GET', RelayDiagnosticsFront.Path)).status, 404)
     })
 
     it('the edge no longer serves the legacy agent channel', async () =>

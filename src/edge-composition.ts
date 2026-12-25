@@ -12,6 +12,7 @@ import { CustomerApiFront } from './customer-api-front.js'
 import { CustomerApiRateLimit } from './customer-api-rate-limit.js'
 import { CustomerApiWire } from './customer-api-wire.js'
 import { EdgeRelay } from './relay/edge-relay.js'
+import { RelayDiagnosticsFront } from './relay-diagnostics-front.js'
 import { RegistryListener } from './registry/registry-listener.js'
 import { RegistryProxy } from './registry/registry-proxy.js'
 
@@ -109,7 +110,10 @@ export class EdgeComposition
             : new CustomerApiFront(new CustomerApiConsoleClient(adminUrl, CustomerApiWire.Credential(customerSecretFile, E.CustomerApiSecretEnvVar)), new CustomerApiRateLimit())
         const relay = E.RelayOf(env, client)
         const registry = E.RegistryOf(env, client)
-        const host = new EdgeHost(new RemoteDesktopDiscoveryBackend(client), trustedProxy, customer, {}, new AgentExchangeFront(client), new HiveIssuerFront(new InternalApiGetClient(adminUrl, InternalApiLink.Credential(secretFile))), relay?.Relay)
+        // The relay's governed diagnostics read (admin -> edge): present whenever the relay is, gated by the same shared
+        // internal-API secret the edge authenticates its own calls to admin with (the default link bearer); no new secret.
+        const relayDiagnostics = relay === undefined ? undefined : new RelayDiagnosticsFront(InternalApiLink.Credential(secretFile), relay.Relay)
+        const host = new EdgeHost(new RemoteDesktopDiscoveryBackend(client), trustedProxy, customer, {}, new AgentExchangeFront(client), new HiveIssuerFront(new InternalApiGetClient(adminUrl, InternalApiLink.Credential(secretFile))), relay?.Relay, relayDiagnostics)
         return { Host: host, Port: port, Bind: bind, TrustedProxy: trustedProxy, CustomerApi: customer !== undefined, Relay: relay, Registry: registry }
     }
 
